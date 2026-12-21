@@ -20,7 +20,7 @@
     font: 15px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
   .wrap { max-width: 900px; margin: 0 auto; padding: 10px 12px 24px; }
   .video { position: relative; background: #000; border-radius: 12px; overflow: hidden;
-    aspect-ratio: 16 / 9; display: grid; place-items: center; touch-action: none; }
+    aspect-ratio: 16 / 9; max-height: 82vh; display: grid; place-items: center; touch-action: none; }
   .video img { width: 100%; height: 100%; object-fit: contain; display: block; }
   .overlay { position: absolute; inset: 0; display: grid; place-items: center; color: #cfd3da;
     text-align: center; padding: 16px; font-size: 14px; background: rgba(0,0,0,.35); }
@@ -61,8 +61,6 @@
     border-radius: 8px; font-size: 13px; font-weight: 600; }
   .seg button.on { background: var(--accent); color: var(--accent-fg); }
   .label { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
-  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; font-size: 12px; color: var(--muted); }
-  .stats b { display: block; font-size: 14px; color: var(--fg); }
   .day { display: grid; grid-template-columns: 44px 1fr 44px; gap: 6px; }
   .day input { width: 100%; background: rgba(127,127,127,.15); color: var(--fg); border: 0; border-radius: 10px;
     padding: 9px; font-size: 15px; text-align: center; }
@@ -72,6 +70,16 @@
   .timeline .t1 { background: var(--c1); } .timeline .t2 { background: var(--c2); } .timeline .t3 { background: var(--c3); }
   .timeline .hr { position: absolute; bottom: 1px; font-size: 9px; color: var(--muted); transform: translateX(-50%); }
   .timeline .cur { position: absolute; top: 0; bottom: 0; width: 2px; background: #fff; box-shadow: 0 0 3px #000; display: none; }
+  .pbar { display: flex; align-items: center; gap: 10px; }
+  .pp { width: 44px; height: 44px; flex: none; border: 0; border-radius: 50%; background: var(--accent);
+    color: var(--accent-fg); font-size: 18px; display: grid; place-items: center; }
+  .pt { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; min-width: 46px; text-align: center; }
+  .scrub { position: relative; flex: 1; height: 26px; display: flex; align-items: center; touch-action: none; }
+  .scrub .track, .scrub .fill { position: absolute; top: 50%; transform: translateY(-50%); height: 5px; border-radius: 3px; }
+  .scrub .track { left: 0; right: 0; background: rgba(127,127,127,.3); }
+  .scrub .fill { left: 0; width: 0; background: var(--accent); }
+  .scrub .knob { position: absolute; top: 50%; left: 0; width: 15px; height: 15px; border-radius: 50%;
+    background: #fff; box-shadow: 0 0 4px rgba(0,0,0,.6); transform: translate(-50%, -50%); }
   .legend { display: flex; gap: 12px; font-size: 12px; color: var(--muted); margin-top: 6px; }
   .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
   .list { margin-top: 8px; max-height: 320px; overflow: auto; }
@@ -135,17 +143,6 @@
       <button class="act" id="snap">📸 Rasm olish</button>
       <button class="act" id="clip">🎥 30 s video</button>
     </div>
-    <div class="card">
-      <div class="stats">
-        <div>Ulanish<b id="s-conn">—</b></div>
-        <div>FPS<b id="s-fps">—</b></div>
-        <div>O'lcham<b id="s-size">—</b></div>
-        <div>Codec<b id="s-codec">—</b></div>
-        <div>Trafik<b id="s-mb">—</b></div>
-        <div>Qayta ulanish<b id="s-rec">—</b></div>
-      </div>
-      <div class="muted" id="s-err" style="margin-top:6px"></div>
-    </div>
   </div>
 
   <!-- ===================== SD-KARTA ===================== -->
@@ -162,19 +159,26 @@
     </div>
 
     <div class="card hidden" id="player">
-      <div class="row" style="justify-content:space-between">
-        <b id="p-time">--:--:--</b>
-        <button class="sec" id="back-live">📹 Jonliga qaytish</button>
+      <div class="pbar">
+        <button class="pp" id="pp" title="Pauza">⏸</button>
+        <span class="pt" id="p-cur">00:00</span>
+        <div class="scrub" id="scrub">
+          <div class="track"></div><div class="fill" id="p-fill"></div><div class="knob" id="p-knob"></div>
+        </div>
+        <span class="pt" id="p-dur">00:00</span>
       </div>
-      <div class="label" style="margin-top:8px">Tezlik</div>
+      <div class="row" style="justify-content:space-between; margin-top:10px">
+        <div class="row" style="gap:6px">
+          <button class="sec" id="back10">⏪ 10 s</button>
+          <button class="sec" id="fwd10">10 s ⏩</button>
+        </div>
+        <button class="sec" id="back-live">📹 Jonli</button>
+      </div>
+      <div class="label" style="margin-top:10px">Tezlik</div>
       <div class="speeds" id="speeds">
         <button class="sec on" data-s="1">1×</button><button class="sec" data-s="2">2×</button>
         <button class="sec" data-s="4">4×</button><button class="sec" data-s="8">8×</button>
         <button class="sec" data-s="16">16×</button><button class="sec" data-s="32">32×</button>
-      </div>
-      <div class="grid2" style="margin-top:8px">
-        <button class="sec" id="back10">⏪ 10 s</button>
-        <button class="sec" id="fwd10">10 s ⏩</button>
       </div>
       <div class="label" style="margin-top:10px">Shu joydan yuklab olish (Telegram chatga keladi)</div>
       <div class="speeds" id="dl">
@@ -199,7 +203,9 @@ const $ = (id) => document.getElementById(id);
 const img = $("frame"), overlay = $("overlay");
 const TYPE = { 1: "Doimiy", 2: "Harakat", 3: "Signal" };
 let ws = null, retry = 1000, lastUrl = null, view = "live";
-let recs = [], playing = null, playPos = 0, speed = 1;
+let recs = [], playing = null, playPos = 0, speed = 1, paused = false, scrubbing = false;
+const fmtDur = (s) => { s = Math.max(0, Math.round(s)); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60;
+  return (h ? h + ":" + pad2(m) : m + "") + ":" + pad2(x); };
 
 function toast(t) { const el = $("toast"); el.textContent = t; el.classList.add("show");
   clearTimeout(el._t); el._t = setTimeout(() => el.classList.remove("show"), 2600); }
@@ -220,7 +226,9 @@ function connect() {
     const u8 = new Uint8Array(ev.data);
     if (u8[0] === 1) {
       const url = URL.createObjectURL(new Blob([u8.subarray(1)], { type: "image/jpeg" }));
-      img.onload = () => { if (lastUrl) URL.revokeObjectURL(lastUrl); lastUrl = url; };
+      img.onload = () => { if (lastUrl) URL.revokeObjectURL(lastUrl); lastUrl = url;
+        if (img.naturalWidth && img.naturalHeight)            // oyna kadr o'lchamiga moslashadi (2 linza to'liq)
+          $("video").style.aspectRatio = img.naturalWidth + " / " + img.naturalHeight; };
       img.src = url;
       overlay.classList.add("hidden");
       if (!playing) badge("live", "JONLI");
@@ -237,7 +245,9 @@ function onJson(m) {
   if (m.type === "error") { toast("❌ " + m.error); if (m.error.includes("ruxsat")) { overlay.textContent = "⛔ Ruxsat yo'q"; overlay.classList.remove("hidden"); } }
   else if (m.type === "ok") toast("✅ " + m.msg);
   else if (m.type === "status") showStatus(m);
-  else if (m.type === "play_pos") { playPos = m.pos; $("p-time").textContent = hms(m.pos); badge("play", "SD " + hms(m.pos) + (speed > 1 ? ` · ${speed}×` : "")); moveCursor(m.pos); }
+  else if (m.type === "play_pos") { playPos = m.pos;
+    if (!scrubbing) updateScrub(m.pos);
+    badge("play", "SD " + hms(m.pos) + (speed > 1 ? ` · ${speed}×` : "")); moveCursor(m.pos); }
   else if (m.type === "play_end" && playing && m.rec === playing.id) {
     if (m.reason === "end") { const i = recs.findIndex(r => r.id === playing.id);
       if (i >= 0 && i + 1 < recs.length) { play(recs[i + 1], recs[i + 1].start); return; } toast("Yozuv tugadi"); }
@@ -247,14 +257,7 @@ function onJson(m) {
 }
 
 function showStatus(s) {
-  $("s-conn").textContent = s.connected ? "✅" : (s.running ? "⏳" : "—");
-  $("s-fps").textContent = s.fps || "—";
-  $("s-size").textContent = s.size ? s.size.join("×") : "—";
-  $("s-codec").textContent = (s.codec || "—").toUpperCase();
-  $("s-mb").textContent = s.traffic_mb + " MB";
-  $("s-rec").textContent = s.reconnects;
-  $("s-err").textContent = s.last_error ? "Oxirgi xato: " + s.last_error : (s.fake ? "DEMO kamera rejimi" : "");
-  if (s.view === "live" && !s.connected) { badge("", "ULANMOQDA"); }
+  if (s.view === "live" && !s.connected && !paused) badge("", "ULANMOQDA");
 }
 
 // ---------------- Ovoz (tinglash) ----------------
@@ -409,14 +412,50 @@ function renderList() {
   }
 }
 function play(r, at) {
-  playing = r; playPos = at; haptic();
+  playing = r; playPos = at; paused = false; haptic();
   $("player").classList.remove("hidden");
+  $("pp").textContent = "⏸"; $("pp").title = "Pauza";
+  $("p-dur").textContent = fmtDur(r.end - r.start);
+  updateScrub(at);
   document.querySelectorAll(".item").forEach(e => e.classList.toggle("playing", +e.dataset.id === r.id));
   overlay.innerHTML = "SD-kartadan yuklanmoqda…"; overlay.classList.remove("hidden");
   badge("play", "SD " + hms(at));
   send({ t: "play", rec: r, at, speed });
 }
-function backToLive() { playing = null; $("player").classList.add("hidden"); $("cur").style.display = "none";
+
+// scrubber (joriy yozuv ichida erkin surish)
+function updateScrub(pos) {
+  if (!playing) return;
+  const dur = Math.max(1, playing.end - playing.start);
+  const pct = Math.max(0, Math.min(1, (pos - playing.start) / dur)) * 100;
+  $("p-fill").style.width = pct + "%"; $("p-knob").style.left = pct + "%";
+  $("p-cur").textContent = fmtDur(pos - playing.start);
+}
+function scrubPosFromX(clientX) {
+  const rect = $("scrub").getBoundingClientRect();
+  const f = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+  return Math.round(playing.start + f * (playing.end - playing.start));
+}
+(function () {
+  const sc = $("scrub"); let pos = 0;
+  const move = (x) => { pos = scrubPosFromX(x); updateScrub(pos); };
+  sc.addEventListener("pointerdown", (e) => { if (!playing) return; scrubbing = true;
+    sc.setPointerCapture(e.pointerId); move(e.clientX); });
+  sc.addEventListener("pointermove", (e) => { if (scrubbing) move(e.clientX); });
+  const end = () => { if (!scrubbing) return; scrubbing = false; haptic();
+    play(playing, Math.max(playing.start, Math.min(pos, playing.end - 1))); };
+  sc.addEventListener("pointerup", end);
+  sc.addEventListener("pointercancel", () => { scrubbing = false; });
+})();
+$("pp").onclick = () => {
+  if (!playing) return; haptic();
+  if (paused) { paused = false; $("pp").textContent = "⏸"; $("pp").title = "Pauza";
+    overlay.innerHTML = "Davom etmoqda…"; overlay.classList.remove("hidden");
+    send({ t: "play", rec: playing, at: playPos, speed }); }
+  else { paused = true; $("pp").textContent = "▶"; $("pp").title = "Davom etish";
+    badge("play", "SD ⏸ " + hms(playPos)); send({ t: "pause" }); }
+};
+function backToLive() { playing = null; paused = false; $("player").classList.add("hidden"); $("cur").style.display = "none";
   document.querySelectorAll(".item").forEach(e => e.classList.remove("playing"));
   overlay.innerHTML = "Jonli videoga qaytilmoqda…"; overlay.classList.remove("hidden"); send({ t: "live" }); }
 $("back-live").onclick = () => { backToLive(); setView("live"); };

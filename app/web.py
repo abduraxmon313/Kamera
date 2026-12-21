@@ -249,6 +249,8 @@ class ViewerConn:
             await self.start_live()
         elif t == "play":
             await self.start_play(m)
+        elif t == "pause":
+            await self.stop_play()        # oqimni to'xtatadi — oxirgi kadr ekranda muzlab qoladi
         elif t == "speed" and self.player:
             self.player.set_speed(float(m.get("speed", 1)))
         elif t == "ptz":
