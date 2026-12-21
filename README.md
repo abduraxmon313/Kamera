@@ -109,6 +109,27 @@ ko'rsatadi va «To'g'rimi?» deb so'raydi; keyin eshikdan o'tgan odam misolini k
 Topilmasa yoki noto'g'ri bo'lsa — mini app'da ikki nuqta va «uy ichkarisi» tomonini bosib o'zingiz chizasiz.
 Xabardagi «↔️ Yo'nalish noto'g'ri» tugmasi ham yo'nalishni tuzatadi.
 
+**Eshik kadr chetida bo'lsa.** Chiziqni haqiqiy ostonaga qo'ying. Strelka uy tomonini
+ko'rsatishi kerak. Saqlangan chiziq o'z kuchida qoladi. Odam devor ortida ko'rinmay
+qolsa yoki ostonada paydo bo'lsa, izning eshikka masofasi va harakat yo'nalishi ham
+tekshiriladi. Bunday xabarda «taxmin» yoziladi. Bir izda qaytib o'tish ham sanaladi.
+Yozuv uzilishi, eshik oldida to'xtab qolish yoki bir nechta odamning ustma-ust tushishi
+natijaga ta'sir qilishi mumkin.
+
+**Jonli kuzatuv.** FRIGATE_URL sozlangan va chetdagi eshik ko'rinayotgan bo'lsa, Kamera
+servisi mavjud oqimni ham tekshiradi (NanoDet, taxminan 5 kadr/s). Bunda yana bir marta
+kameraga ulanilmaydi, lekin dekodlash va tahlil qo'shimcha CPU ishlatadi. Frigate'ga
+yuzni aniqlash uchun vaqt beriladi. Taxminan 10 s ichida mos xabar bo'lmasa, mahalliy
+tahlil odamning rasmini yuboradi. Bu xabarda Frigate voqeasiga bog'liq video va
+yuzni nomlash tugmalari bo'lmaydi. `DOOR_LOCAL=0` qo'shimcha tahlilni o'chiradi.
+`/holat` orqali Frigate aloqasini va mahalliy tahlilga kadr kelayotganini tekshiring.
+
+**Yozuvni tekshirish.** `/tekshir` ikkinchi linzani ajratadi va chetdagi eshik atrofini
+kattalashtirib tahlil qiladi. Frigate'dagi saqlangan harakat izlari alohida taqqoslash
+uchun ko'rsatiladi. Ikki natijani qo'shib sanamang. Frigate faqat harakatli bo'laklarni
+saqlaganida, vaqt yozuvlar ro'yxati bilan hisoblanadi. Ro'yxat olinmasa, klip boshidan
+o'tgan vaqt ko'rsatiladi. O'tish topilmasa, chiziq va izlar rasmda ko'rsatiladi.
+
 **Kamera burilsa ham eshik unutilmaydi.** Eshik saqlanganda o'sha kadr namuna sifatida eslab qolinadi.
 Har 2 daqiqada va kamera burilgandan 5 s keyin hozirgi kadr namuna bilan ko'rinish belgilari bo'yicha
 solishtiriladi (ORB + RANSAC), siljish topilib eshik chizig'i ham shuncha suriladi. Ikki linzali kamerada

@@ -215,6 +215,7 @@ def build_bot(settings, hub, store):
     @dp.message(Command("holat"), allowed)
     async def status(m: Message):
         s = hub.status()
+        monitoring = presence.status() if presence else "Eshik: FRIGATE_URL sozlanmagan"
         await m.answer(
             f"Rejim: {s['mode']}{' (DEMO kamera)' if s['fake'] else ''}\n"
             f"Oqim: {'yoqilgan' if s['running'] else 'o`chiq (hech kim ko`rmayapti)'}\n"
@@ -223,7 +224,7 @@ def build_bot(settings, hub, store):
             f"Trafik (shu sessiya): {s['traffic_mb']} MB\n"
             f"Ovoz kadrlari: {s['audio_frames']}\n"
             f"Qayta ulanishlar: {s['reconnects']}\n"
-            f"Oxirgi xato: {s['last_error'] or '-'}")
+            f"Oxirgi xato: {s['last_error'] or '-'}\n{monitoring}")
 
     presence = None
     if getattr(settings, "frigate_url", None):            # Frigate ulangan: kirdi/chiqdi xabarlari
@@ -248,9 +249,7 @@ def build_bot(settings, hub, store):
 
     async def on_startup():
         if presence:
-            presence.watcher.start()
-            if presence.doorwatch:
-                presence.doorwatch.start()
+            presence.start()
             log.info("Frigate kuzatuvi yoqildi: %s", settings.frigate_url)
         if settings.public_url:
             try:
@@ -261,9 +260,7 @@ def build_bot(settings, hub, store):
 
     async def on_shutdown():
         if presence:
-            await presence.watcher.stop()
-            if presence.doorwatch:
-                await presence.doorwatch.stop()
+            await presence.stop()
 
     dp.startup.register(on_startup)
     dp.shutdown.register(on_shutdown)

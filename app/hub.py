@@ -45,6 +45,8 @@ class CameraHub:
         self.fps_in = 0.0
         self._audio_listeners: List[Callable[[bytes], None]] = []
         self._video_listeners: List[Callable[[VideoFrame], None]] = []   # xom H.264 (WebCodecs tomoshabinlar)
+        self.door_monitor = False
+        self.door_frame = None  # faqat oxirgi (vaqt, av.VideoFrame), navbat yig'ilmaydi
         self._jpeg_consumers = 0            # MJPEG tomoshabinlar + kutilayotgan snapshotlar soni
         self._adec = AudioDecoder()
         self._talk_lock = threading.Lock()
@@ -155,15 +157,20 @@ class CameraHub:
                         cb(f)
                     except Exception:
                         log.exception("video tap xatosi")
-            if self._jpeg_consumers <= 0:                   # MJPEG kerak emas -> CPU og'ir dekod/JPEG o'tkazib yuboriladi
+            want_jpeg = self._jpeg_consumers > 0
+            if not want_jpeg and self._jpeg is not None:
+                with self._cond:
+                    self._jpeg = None
+            if not want_jpeg and not self.door_monitor:
                 if dec._ctx is not None:
-                    dec.reset()                             # keyingi JPEG kalit kadrdan toza boshlanadi
-                if self._jpeg is not None:                  # eskirgan kadr keshda qolmasin (/rasm, eshik langari)
-                    with self._cond:
-                        self._jpeg = None
+                    dec.reset()
                 continue
-            imgs = dec.decode(f)
-            if not imgs:
+            frames = dec.decode_frames(f)
+            if not frames:
+                continue
+            if self.door_monitor:
+                self.door_frame = (time.time(), frames[-1])
+            if not want_jpeg:
                 continue
             n += 1
             if time.monotonic() - t0 >= 2:
@@ -172,7 +179,7 @@ class CameraHub:
             now = time.monotonic()
             if now - self._jpeg_at < min_dt:
                 continue
-            img = imgs[-1]
+            img = frames[-1].to_ndarray(format="bgr24")
             h, w = img.shape[:2]
             self.size = (w, h)
             if w > self.s.max_width:

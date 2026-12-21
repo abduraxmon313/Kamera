@@ -116,3 +116,106 @@ def second_lens(aspect: float):
         return [0.5, 0.0, 0.5, 1.0]
     return None
 
+
+
+def edge_side(door):
+    """Chiziq linza chetiga yaqin bo'lsa, kadrdan chiqish tomoni (+1/-1).
+
+    Bu belgi uy tomoni bilan bir xil bo'lishi shart emas. Masalan, hovlini
+    ichkaridan ko'rsatuvchi kamerada kadrdan chiqish uydan chiqish bo'ladi.
+    """
+    (ax, ay), (bx, by) = door["line"]
+    x, y, w, h = door.get("region") or (0, 0, 1, 1)
+    mx, my = ((ax + bx) / 2 - x) / w, ((ay + by) / 2 - y) / h
+    aspect = door.get("aspect", 1.0)
+    dx, dy = (bx - ax) * aspect, by - ay
+    side = 0
+    if abs(dy) >= abs(dx) and min(mx, 1 - mx) <= 0.16:
+        side = -dy if mx > 0.5 else dy
+    elif abs(dx) > abs(dy) and min(my, 1 - my) <= 0.16:
+        side = dx if my > 0.5 else -dx
+    return (1 if side > 0 else -1) if side else None
+
+
+def passages(door, pts, *, label="person", ended=True, times=None, boxes=None):
+    """Barcha o'tishlar: (in/out, asl nuqta indeksi, chetdagi izdan taxmin).
+
+    Masofa linza balandligida. Frigate izlari siyrak, shu sababli ketma-ket
+    ikkita uzoq nuqta ham kesmani kesib o'tishni tasdiqlashi mumkin.
+    """
+    if not door or not door.get("line") or len(pts) < 2:
+        return []
+    line = door["line"]
+    asp = door.get("aspect", 1.0)
+    x, y, w, h = door.get("region") or (0, 0, 1, 1)
+    inside = int(door.get("inside", 1))
+    (ax, ay), (bx, by) = line
+    dx, dy = (bx - ax) * asp, by - ay
+    length2 = dx * dx + dy * dy
+    if length2 < 1e-10:
+        return []
+
+    def kind(sign):
+        return "in" if sign == inside else "out"
+
+    def valid(p):
+        # Linzalar chegarasidagi y=0.5 yuqori linzadagi ramkaning pasti bo'lishi mumkin.
+        return x <= p[0] <= x + w and y <= p[1] <= y + h and (not y or p[1] > y)
+
+    dist = [signed_dist(line, p, asp) / h if valid(p) else None for p in pts]
+    hits = []
+    prev = None
+    for i, d in enumerate(dist):
+        if d is None:
+            prev = None
+            continue
+        if abs(d) < 0.024:
+            continue
+        if prev is not None and d * dist[prev] < 0:
+            u = _seg_param(line, pts[prev], pts[i], asp)
+            if u is not None and -0.15 <= u <= 1.15:
+                hits.append((kind(1 if d > 0 else -1), i, False))
+        prev = i
+    if hits or label != "person" or len(pts) < 3:
+        return hits
+
+    # Chetda oyoq ostonaga yetmasdan devor ortida yo'qoladi. Faqat
+    # eshik kengligida, unga tik yo'nalgan, ancha siljigan izlarni olamiz.
+    edge = edge_side(door)
+    if not edge:
+        return []
+    for at_end in (False, True):
+        if at_end and not ended:
+            continue
+        i = len(pts) - 1 if at_end else 0
+        if dist[i] is None or not -0.13 <= edge * dist[i] <= 0.06:
+            continue
+        px, py = pts[i]
+        u = ((px - ax) * asp * dx + (py - ay) * dy) / length2
+        if not -0.15 <= u <= 1.15:
+            continue
+        step = -1 if at_end else 1
+        for j in range(i + step, len(pts) if step > 0 else -1, step):
+            if dist[j] is None or (times is not None and abs(times[i] - times[j]) > 10):
+                break
+            progress = edge * (dist[i] - dist[j])
+            if progress < -0.04:
+                break
+            if abs(i - j) < 2:
+                continue
+            vx, vy = (px - pts[j][0]) * asp / h, (py - pts[j][1]) / h
+            travel = math.hypot(vx, vy)
+            # Yozuv harakatdan boshlansa, odam allaqachon ostonada:
+            # oyoq devor ortida, ramka esa kadr chetiga siljib torayadi.
+            partial = False
+            if (boxes and abs(i - j) >= 3 and abs(dist[i]) < 0.055
+                    and abs(dist[j]) < 0.08 and progress >= 0.012):
+                vertical = abs(dy) >= abs(dx)
+                outward = vx * (-edge if dy > 0 else edge) if vertical else vy * (edge if dx > 0 else -edge)
+                a, b, c, d = boxes[i]
+                clipped = min(a - x, x + w - c) / w if vertical else min(b - y, y + h - d) / h
+                partial = outward >= 0.045 and clipped <= 0.05
+            if partial or (progress >= 0.14 and progress >= 0.60 * travel):
+                hits.append((kind(edge if at_end else -edge), i, True))
+                break
+    return hits

@@ -15,10 +15,11 @@ import os
 from dataclasses import dataclass, field
 from typing import List, Optional, Tuple
 
+import av
 import cv2
 import numpy as np
 
-from .doorgeo import crossing, signed_dist
+from .doorgeo import crossing, signed_dist, second_lens, passages, edge_side
 
 log = logging.getLogger("doorlearn")
 MODEL = os.path.join(os.path.dirname(__file__), "models", "nanodet_2022nov.onnx")
@@ -33,7 +34,7 @@ class PersonDetector:
     SIZE = 416
     REG_MAX = 7
 
-    def __init__(self, path: str = MODEL, threshold: float = 0.45):
+    def __init__(self, path: str = MODEL, threshold: float = 0.28):
         self.net = cv2.dnn.readNet(path)
         self.thr = threshold
         self.mean = np.array([103.53, 116.28, 123.675], np.float32).reshape(1, 1, 3)
@@ -108,8 +109,16 @@ class Track:
     pts: List[Tuple[float, float, float]] = field(default_factory=list)   # (t, x, y) — oyoq ostidagi nuqta
     boxes: List[Tuple[float, float, float, float]] = field(default_factory=list)
     clip: str = ""
-    miss: float = 0.0
     label: str = "person"
+
+    def add(self, t, detection):
+        a, b, c, d = detection[:4]
+        self.boxes.append((a, b, c, d))
+        self.pts.append((t, (a + c) / 2, d))
+
+    def passages(self, door, ended=True):
+        return passages(door, self.xy, label=self.label, times=[p[0] for p in self.pts],
+                        boxes=self.boxes, ended=ended)
 
     @property
     def xy(self):
@@ -127,58 +136,103 @@ def _iou(a, b):
     return inter / u if u > 0 else 0.0
 
 
-def track_video(path: str, det: PersonDetector, fps: float = 5.0, max_sec: float = 120.0,
-                aspect_out: Optional[list] = None, first_frame: Optional[list] = None) -> List[Track]:
-    cap = cv2.VideoCapture(path)
-    src_fps = cap.get(cv2.CAP_PROP_FPS) or 15.0
-    step = max(1, int(round(src_fps / fps)))
-    active: List[Track] = []
-    done: List[Track] = []
-    n = 0
-    while True:
-        ok = cap.grab()
-        if not ok or n / src_fps > max_sec:
-            break
-        if n % step:
-            n += 1
-            continue
-        ok, frame = cap.retrieve()
-        if not ok:
-            break
-        t = n / src_fps
-        n += 1
-        h, w = frame.shape[:2]
-        if aspect_out is not None and not aspect_out:
-            aspect_out.append(w / h)
-        if first_frame is not None and not first_frame:
-            first_frame.append(frame.copy())
-        dets = det.detect(frame)
-        used = set()
-        for tr in sorted(active, key=lambda tr: -len(tr.pts)):
-            best, bi = 0.15, None
+def lens_crop(frame, door=None):
+    """2-linzadan olingan tasvir va uning to'liq kadrdagi koordinatalari."""
+    height, width = frame.shape[:2]
+    x, y, w, h = second_lens(width / height) or (0, 0, 1, 1)
+    # Chetdagi ostonani kvadrat qilib kesish: NanoDet 416x416 ning katta
+    # qismi endi bo'sh qora yo'laklarga ketmaydi.
+    if door and door.get("line") and edge_side(door):
+        (ax, ay), (bx, by) = door["line"]
+        side = min(w * width, h * height)
+        cw, ch = side / width, side / height
+        x = max(x, min(x + w - cw, (ax + bx - cw) / 2))
+        y = max(y, min(y + h - ch, (ay + by - ch) / 2))
+        w, h = cw, ch
+    lens = frame[round(y * height):round((y + h) * height), round(x * width):round((x + w) * width)]
+    return lens, (x, y, w, h)
+
+
+def detect_lens(frame, det, door=None):
+    lens, (x, y, w, h) = lens_crop(frame, door)
+    return [(x + a * w, y + b * h, x + c * w, y + d * h, score, label)
+            for a, b, c, d, score, label in det.detect(lens) if c > a and d > b]
+
+
+class Tracker:
+    """Yozuv va jonli oqim uchun umumiy kuzatuvchi. Vaqt sekundlarda."""
+
+    def __init__(self, clip=""):
+        self.clip = clip
+        self.active = []
+
+    def update(self, t, dets):
+        done = [tr for tr in self.active if t - tr.pts[-1][0] > 1.2]
+        self.active = [tr for tr in self.active if t - tr.pts[-1][0] <= 1.2]
+        pairs = []
+        for k, tr in enumerate(self.active):
+            a = tr.boxes[-1]
+            pred = a
+            if len(tr.pts) >= 2:
+                t0, x0, y0 = tr.pts[-2]
+                t1, x1, y1 = tr.pts[-1]
+                f = min(2.0, (t - t1) / max(0.01, t1 - t0))
+                dx, dy = (x1 - x0) * f, (y1 - y0) * f
+                pred = (a[0] + dx, a[1] + dy, a[2] + dx, a[3] + dy)
             for i, d in enumerate(dets):
-                if i in used or d[5] != tr.label:
+                if d[5] != tr.label:
                     continue
-                v = _iou(tr.boxes[-1], d[:4])
-                if v > best:
-                    best, bi = v, i
-            if bi is None:
-                tr.miss += 1 / fps
+                score = max(_iou(a, d), _iou(pred, d) * 0.9)
+                if score > 0.1:
+                    pairs.append((score, k, i))
+        matched, used = set(), set()
+        for _, k, i in sorted(pairs, reverse=True):
+            if k in matched or i in used:
                 continue
-            used.add(bi)
-            d = dets[bi]
-            tr.boxes.append(d[:4])
-            tr.pts.append((t, (d[0] + d[2]) / 2, d[3]))
-            tr.miss = 0
+            self.active[k].add(t, dets[i])
+            matched.add(k)
+            used.add(i)
         for i, d in enumerate(dets):
             if i not in used:
-                active.append(Track(pts=[(t, (d[0] + d[2]) / 2, d[3])], boxes=[d[:4]], clip=path, label=d[5]))
-        still = []
-        for tr in active:
-            (done if tr.miss > 1.2 else still).append(tr)
-        active = still
-    cap.release()
-    return done + active
+                tr = Track(clip=self.clip, label=d[5])
+                tr.add(t, d)
+                self.active.append(tr)
+        return done
+
+
+def analysis_frame(raw, resize):
+    """MP4 va jonli oqim bir xil o'lcham va rang formatida tahlil qilinadi."""
+    width = min(768, raw.width)
+    return resize.reformat(raw, width=width, height=round(raw.height * width / raw.width),
+                           format="bgr24").to_ndarray()
+
+
+def track_video(path: str, det: PersonDetector, fps: float = 5.0, max_sec: float = 120.0,
+                aspect_out: Optional[list] = None, first_frame: Optional[list] = None, door=None) -> List[Track]:
+    tracker = Tracker(path)
+    resize = av.video.reformatter.VideoReformatter()
+    done = []
+    next_t, start = 0.0, None
+    with av.open(path) as cap:
+        src_fps = float(cap.streams.video[0].average_rate or 15)
+        for n, raw in enumerate(cap.decode(video=0)):
+            if start is None:
+                start = raw.time or 0
+                if aspect_out is not None and not aspect_out:
+                    aspect_out.append(raw.width / raw.height)
+                if first_frame is not None and not first_frame:
+                    first_frame.append(raw.to_ndarray(format="bgr24"))
+            t = raw.time - start if raw.time is not None else n / src_fps
+            if t > max_sec:
+                break
+            if t + 1e-5 < next_t:
+                continue
+            next_t = max(next_t + 1 / fps, t)
+            frame = analysis_frame(raw, resize)
+            done.extend(tracker.update(t, detect_lens(frame, det, door)))
+    if start is None:
+        raise ValueError("Video kadrlari o'qilmadi")
+    return done + tracker.active
 
 
 # ---------------------------------------------------------------------------- eshikni topish
@@ -272,7 +326,11 @@ def draw_door(frame, door: dict, tracks: List[Track] = ()) -> bytes:
     ln = math.hypot(dx, dy) or 1
     nx, ny = -dy / ln, dx / ln                     # signed_dist > 0 tomoni
     s = int(door.get("inside", 1))
-    L = max(40, int(0.12 * max(w, h)))
+    limits = [0.12 * max(w, h)]
+    for pos, size, delta in [(mx, w, nx * s), (my, h, ny * s)]:
+        if abs(delta) > 1e-6:
+            limits.append(((size - 8 if delta > 0 else 8) - pos) / delta)
+    L = max(10, min(limits))
     tip = (int(mx + nx * s * L), int(my + ny * s * L))
     cv2.arrowedLine(img, (int(mx), int(my)), tip, (0, 0, 0), 9, cv2.LINE_AA, tipLength=0.3)
     cv2.arrowedLine(img, (int(mx), int(my)), tip, (36, 196, 44), 5, cv2.LINE_AA, tipLength=0.3)
@@ -285,12 +343,16 @@ def draw_door(frame, door: dict, tracks: List[Track] = ()) -> bytes:
     return cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 85])[1].tobytes()
 
 
-def example_strip(track: Track, door: dict, n: int = 3) -> Optional[bytes]:
+def example_strip(track: Track, door: dict, index: Optional[int] = None) -> Optional[bytes]:
     """Iz bo'yicha 3 ta kadr (oldin / o'tish / keyin) — odam ramkada, eshik chizig'i bilan."""
     if not track.clip or len(track.pts) < 3:
         return None
     cap = cv2.VideoCapture(track.clip)
-    idx = [0, len(track.pts) // 2, len(track.pts) - 1]
+    if index is None:
+        idx = [0, len(track.pts) // 2, len(track.pts) - 1]
+    else:
+        lo, hi = max(0, index - 5), min(len(track.pts) - 1, index + 5)
+        idx = [lo, min(hi - 1, max(lo + 1, index)), hi]
     tiles = []
     for k, i in enumerate(idx):
         t, _, _ = track.pts[i]
@@ -303,7 +365,8 @@ def example_strip(track: Track, door: dict, n: int = 3) -> Optional[bytes]:
         cv2.rectangle(fr, (int(x1 * w), int(y1 * h)), (int(x2 * w), int(y2 * h)), (0, 165, 255), 4)
         (a, b), (c, d) = door["line"]
         cv2.line(fr, (int(a * w), int(b * h)), (int(c * w), int(d * h)), (36, 196, 44), 4, cv2.LINE_AA)
-        fr = cv2.resize(fr, (480, int(480 * h / w)))
+        fr, _ = lens_crop(fr, door)
+        fr = cv2.resize(fr, (480, round(480 * fr.shape[0] / fr.shape[1])), interpolation=cv2.INTER_AREA)
         cv2.putText(fr, f"{k + 1}", (12, 40), cv2.FONT_HERSHEY_SIMPLEX, 1.3, (255, 255, 255), 3, cv2.LINE_AA)
         tiles.append(fr)
     cap.release()
@@ -312,11 +375,10 @@ def example_strip(track: Track, door: dict, n: int = 3) -> Optional[bytes]:
     return cv2.imencode(".jpg", np.hstack(tiles), [cv2.IMWRITE_JPEG_QUALITY, 85])[1].tobytes()
 
 
-def examples(tracks: List[Track], door: dict) -> List[Tuple[str, Track]]:
-    """Eshikdan o'tgan izlar: [("in"|"out", track)], eng uzunlari birinchi."""
+def examples(tracks: List[Track], door: dict) -> List[Tuple[str, Track, int]]:
+    """Eshikdan o'tgan izlar: [("in"|"out", track, index)], eng uzunlari birinchi."""
     out = []
     for t in sorted(tracks, key=lambda t: -len(t.pts)):
-        s = crossing(door["line"], t.xy, door.get("aspect", 1.0))
-        if s is not None:
-            out.append(("in" if s == door["inside"] else "out", t))
+        for kind, i, _ in t.passages(door):
+            out.append((kind, t, i))
     return out

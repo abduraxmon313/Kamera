@@ -1,6 +1,8 @@
 """Bot: kirdi/chiqdi xabarlari, "Bu kim?" bilan yuz o'rgatish, video, yo'nalishni tuzatish."""
 
+import asyncio
 import logging
+import os
 import re
 import time
 
@@ -21,12 +23,45 @@ class PresenceBot:
         self.frigate = Frigate(settings.frigate_url)
         self.watcher = PresenceWatcher(self.frigate, store, self.send, self.remind)
         self.doorwatch = None
+        self.local = self.local_task = None
         if hub is not None:
             from .doorwatch import DoorWatch
             self.doorwatch = DoorWatch(hub, store, self.door_visibility)
             hub.doorwatch = self.doorwatch
+            if os.getenv("DOOR_LOCAL", "1") != "0":
+                from .doorlive import LiveDoor
+                self.local = LiveDoor(hub, self.watcher)
         self.ask_name = {}       # chat_id -> {"eid":..., "t":...}
         self.ask_photo = {}      # chat_id -> {"name":..., "eid":..., "t":...}
+
+    def status(self):
+        state = "ulangan" if self.watcher.ok else "aloqa yo'q yoki ulanyapti"
+        door = self.watcher.door
+        if not door:
+            mode = "sozlanmagan"
+        elif door.get("visible") is False:
+            mode = "ko'rinmayapti, kuzatuv to'xtagan"
+        elif self.local and self.local.hub.door_monitor:
+            live = time.time() - self.local.last_frame < 3
+            mode = "mahalliy AI ishlayapti" if live else "mahalliy AI kadr kutyapti"
+        else:
+            mode = "Frigate orqali"
+        return f"Frigate: {state}\nEshik: {mode}"
+
+    def start(self):
+        self.watcher.start()
+        if self.doorwatch:
+            self.doorwatch.start()
+        if self.local:
+            self.local_task = asyncio.create_task(self.local.run())
+
+    async def stop(self):
+        if self.local_task:
+            self.local_task.cancel()
+            await asyncio.gather(self.local_task, return_exceptions=True)
+        if self.doorwatch:
+            await self.doorwatch.stop()
+        await self.watcher.stop()
 
     # ---------------------------------------------------------------- xabar yuborish
     def _kb(self, kind, eid, name, label="person"):
@@ -41,8 +76,12 @@ class PresenceBot:
 
     async def send(self, kind, ev, name, jpg):
         label = ev.get("label", "person")
-        text = caption(kind, name, ev.get("start_time") or time.time(), label)
-        kb = self._kb(kind, ev["id"], name, label)
+        text = caption(kind, name, ev.get("crossing_time") or ev.get("start_time") or time.time(), label)
+        if ev.get("inferred"):
+            text += "\nTaxmin: odam izi ostona yonida boshlandi yoki tugadi."
+        kb = self._kb(kind, ev["id"], name, label) if ev.get("id") else None
+        if not ev.get("id"):
+            text = text.replace("Begona odam", "Odam") + "\nKamera tahlili (Frigate tasdig'isiz)."
         for uid in self.store.all_admin_ids():
             try:
                 if jpg:

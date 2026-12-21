@@ -9,6 +9,7 @@ qo'shiladi va keyingi safar taniladi.
 
 import asyncio
 import logging
+import math
 import os
 import time
 from datetime import datetime
@@ -16,7 +17,7 @@ from typing import Any, Dict, List, Optional
 
 import aiohttp
 
-from .doorgeo import direction, region_points
+from .doorgeo import passages
 
 log = logging.getLogger("presence")
 
@@ -53,13 +54,20 @@ def face_name(ev: dict) -> Optional[str]:
     return str(sl)
 
 
-def event_points(ev: dict) -> List[List[float]]:
-    data = ev.get("data") or {}
-    pts = [p[0] for p in (data.get("path_data") or []) if p and p[0]]
-    box = data.get("box")
-    if box and len(box) == 4:                       # hozirgi joy: ramkaning pastki markazi
-        pts.append([box[0] + box[2] / 2, box[1] + box[3]])
-    return pts
+def event_passages(ev, door):
+    """data.box — Frigate tanlagan surat, izning oxirgi nuqtasi emas."""
+    pts, times = [], []
+    for sample in (ev.get("data") or {}).get("path_data") or ():
+        try:
+            (x, y), ts = sample
+            x, y, ts = float(x), float(y), float(ts)
+        except (ValueError, TypeError):
+            continue
+        if 0 <= x <= 1 and 0 <= y <= 1 and math.isfinite(ts):
+            pts.append((x, y))
+            times.append(ts)
+    return [(kind, times[i], inferred) for kind, i, inferred in
+            passages(door, pts, label=ev.get("label", "person"), ended=bool(ev.get("end_time")), times=times)]
 
 
 class Frigate:
@@ -99,6 +107,11 @@ class Frigate:
     async def recording_clip(self, camera: str, start: float, end: float) -> Optional[bytes]:
         """Frigate yozuvidan [start, end] oralig'i (UTC epoch) MP4 bo'lib."""
         return await self._bytes(f"/{camera}/start/{int(start)}/end/{int(end)}/clip.mp4")
+
+    async def segments(self, camera, start, end):
+        """Frigate faqat saqlangan bo'laklarni MP4 ga ulaydi, oradagi bo'sh vaqtni tashlaydi."""
+        return await self._json("GET", f"/{camera}/recordings",
+                                params={"after": str(start), "before": str(end)})
 
     async def event(self, eid: str) -> dict:
         return await self._json("GET", f"/events/{eid}")
@@ -175,6 +188,7 @@ class PresenceWatcher:
         self.f, self.store, self.send, self.remind = frigate, store, send, remind
         self._reminded = 0.0
         self.seen: Dict[str, Dict[str, Any]] = {}
+        self.recent = []
         self.last_sent: Dict[tuple, float] = {}
         self._task: Optional[asyncio.Task] = None
         self._fail_logged = 0.0
@@ -194,7 +208,7 @@ class PresenceWatcher:
         return d if d and d.get("line") else None
 
     async def _run(self):
-        after = time.time() - 30
+        after = time.time() - 600
         first = True
         while True:
             try:
@@ -202,7 +216,7 @@ class PresenceWatcher:
                 self.ok = True
                 now = time.time()
                 for ev in sorted(evs, key=lambda e: e.get("start_time", 0)):
-                    if first:                         # ishga tushishdagi eski voqealar haqida xabar bermaymiz
+                    if first and ev.get("end_time"):  # ishga tushishdagi eski voqealar haqida xabar bermaymiz
                         self.seen[ev["id"]] = {"done": True, "t": now}
                         continue
                     await self._handle(ev, now)
@@ -228,43 +242,51 @@ class PresenceWatcher:
 
     async def _handle(self, ev: dict, now: float):
         eid = ev["id"]
-        st = self.seen.setdefault(eid, {"done": False, "t": now, "cross": None, "cross_t": 0})
+        st = self.seen.setdefault(eid, {"done": False, "pending": {}, "sent": set()})
         st["t"] = now
         if st["done"]:
             return
         ended = bool(ev.get("end_time"))
         name = face_name(ev)
         label = ev.get("label", "person")
-        is_person = label == "person"
         door = self.door
-        if door and door.get("visible") is False:            # kamera burilgan, eshik kadrda yo'q
+        if not door or door.get("visible") is False:
             st["done"] = True
-            return
-        if not door:
-            # Eshik bilinmasa kirdi/chiqdi aniqlanmaydi. Ko'chadagi odamlar haqida xabar bermaymiz —
-            # faqat vaqti-vaqti bilan eshikni sozlashni eslatamiz.
-            st["done"] = True
-            if self.remind and now - self._reminded > REMIND_SEC:
+            if not door and self.remind and now - self._reminded > REMIND_SEC:
                 self._reminded = now
                 await self.remind()
             return
-        if st["cross"] is None:
-            pts = region_points(event_points(ev), door.get("region"))     # boshqa linza (1-kamera) e'tiborsiz
-            st["cross"] = direction(door, pts, door.get("aspect", 1.0)) if len(pts) >= 2 else None
-            st["cross_t"] = now
-        if st["cross"]:
-            wait_face = is_person and not name and not ended and now - st["cross_t"] < FACE_WAIT_SEC
-            if not wait_face:
-                st["done"] = True
-                if self._cool((label, name or "?", st["cross"]), CROSS_COOLDOWN):
-                    await self._notify(st["cross"], ev, name)
-        elif ended:
-            st["done"] = True                         # eshikdan o'tmadi (ko'chada yurgan) — xabar yo'q
+
+        for kind, ts, inferred in event_passages(ev, door):
+            key = (ts, kind)
+            if key in st["sent"]:
+                continue
+            since = st["pending"].setdefault(key, now)
+            if label == "person" and not name and not ended and now - since < FACE_WAIT_SEC:
+                continue
+            st["sent"].add(key)
+            # Ikki nomalum odamni 25 sekundga bitta deb olmaslik kerak.
+            if name and not self._cool((label, name, kind), CROSS_COOLDOWN):
+                continue
+            if label == "person" and self.duplicate(kind, ts, "frigate"):
+                continue
+            await self._notify(kind, dict(ev, crossing_time=ts, inferred=inferred), name)
+        st["done"] = ended
+
+    def duplicate(self, kind, ts, source):
+        """Bir o'tishni Frigate va mahalliy tahlil ikkalasi ham ko'rgan bo'lishi mumkin."""
+        self.recent = [r for r in self.recent if r[1] >= time.time() - 90]
+        for record in self.recent:
+            if record[0] == kind and record[2] != source and abs(record[1] - ts) <= 8:
+                self.recent.remove(record)
+                return True
+        self.recent.append((kind, ts, source))
+        return False
 
     async def _notify(self, kind: str, ev: dict, name: Optional[str]):
         if name and kind in ("in", "out"):
             pres = dict(self.store.get("presence", {}))
-            pres[name] = {"state": kind, "at": time.time()}
+            pres[name] = {"state": kind, "at": ev.get("crossing_time") or time.time()}
             await self.store.set("presence", pres)
         jpg = None
         try:
