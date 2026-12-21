@@ -121,6 +121,7 @@ def build_bot(settings, hub):
             f"Ulangan: {'✅' if s['connected'] else '❌'}\n"
             f"Codec: {s['codec']}  O'lcham: {s['size']}  FPS: {s['fps']}\n"
             f"Trafik (shu sessiya): {s['traffic_mb']} MB\n"
+            f"Ovoz kadrlari: {s['audio_frames']}\n"
             f"Qayta ulanishlar: {s['reconnects']}\n"
             f"Oxirgi xato: {s['last_error'] or '-'}")
 
