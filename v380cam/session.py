@@ -444,6 +444,18 @@ class V380Session:
                     on_frame(MediaFrame("audio", _decrypt_blocks(self.key, full[16:]), ts=ts, codec="ima_block"))
                 else:
                     on_frame(MediaFrame("audio", full[20:], ts=ts, codec="ima_ws"))
+            elif typ == 0x18:                       # AAC ovoz (yangi proshivkalar, 8 kHz mono)
+                if cur == 0 or total != atotal:
+                    audio, atotal = bytearray(), total
+                audio += chunk
+                if cur != total - 1 or len(audio) <= 16:
+                    continue
+                ts = struct.unpack_from("<Q", audio, 8)[0]
+                p = bytes(audio[16:])               # 16 baytlik metama'lumotni tashlab yuborish
+                if self.encrypted:
+                    p = _decrypt_blocks(self.key, p)
+                on_frame(MediaFrame("audio", p, ts=ts, codec="aac"))
+                audio = bytearray()
 
     # ------------------------------------------------------------ boshqaruv (jonli soket orqali)
     def _control(self, b: bytes):

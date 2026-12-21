@@ -46,8 +46,12 @@ class AudioDecoder:
 
     def __init__(self):
         self._ws = _Ima()
+        self._aac = None            # PyAV AAC dekoder konteksti (birinchi AAC kadrida yaratiladi)
+        self._aac_res = None        # 8 kHz mono s16 ga keltiruvchi resampler
 
     def decode(self, codec: str, data: bytes) -> bytes:
+        if codec == "aac":
+            return self._decode_aac(data)
         if codec == "alaw":
             return b"".join(struct.pack("<h", _alaw(b)) for b in data)
         if codec == "mulaw":
@@ -72,6 +76,27 @@ class AudioDecoder:
                 out.append(st.nib(b >> 4))
             return struct.pack(f"<{len(out)}h", *out)
         return b""
+
+    def _decode_aac(self, data: bytes) -> bytes:
+        """AAC (ADTS) kadrni PCM16 8 kHz mono baytlariga aylantiradi (PyAV orqali)."""
+        if not data:
+            return b""
+        try:
+            import av
+        except ImportError:
+            return b""
+        if self._aac is None:
+            self._aac = av.CodecContext.create("aac", "r")
+            self._aac_res = av.AudioResampler(format="s16", layout="mono", rate=SAMPLE_RATE)
+        out = bytearray()
+        try:
+            for pkt in self._aac.parse(data):
+                for frame in self._aac.decode(pkt):
+                    for rf in self._aac_res.resample(frame):
+                        out += rf.to_ndarray().astype("<i2").tobytes()
+        except Exception:
+            return bytes(out)
+        return bytes(out)
 
 
 class ImaBlockEncoder:
