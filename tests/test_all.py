@@ -444,6 +444,8 @@ async def presence_tests():
     from app.doorgeo import crossing_index
     check("/tekshir: vaqt oralig'i ajratiladi",
           parse_range("21.12 14:08 14:10", _d(2026, 12, 20)) == (_d(2026, 12, 21), (14, 8, 0), (14, 10, 0)))
+    from app.door_bot import range_minutes
+    check("/video 14:43 14:45: oraliq daqiqasi", range_minutes((14, 43, 0), (14, 45, 0)) == 2)
     check("/tekshir: o'tish vaqti — chiziqdan o'tgan nuqta",
           crossing_index([[0.4, 0.2], [0.4, 0.9]], [(0.1, 0.5), (0.2, 0.5), (0.3, 0.5), (0.5, 0.5)]) == 3)
 

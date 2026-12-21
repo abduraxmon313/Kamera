@@ -10,6 +10,7 @@ from aiogram.types import (BufferedInputFile, CallbackQuery, FSInputFile, Inline
                            InlineKeyboardMarkup, MenuButtonWebApp, Message, WebAppInfo)
 
 log = logging.getLogger("bot")
+VIDEO_MAX_MIN = 15          # /video 14:43 14:45 — eng uzun oraliq (Telegram: 50 MB gacha)
 
 
 class Notifier:
@@ -114,7 +115,9 @@ def build_bot(settings, hub, store):
                 "📹 Mini app: jonli video, ovoz, gaplashish, burish, chiroq,\n"
                 "   SD-kartadagi yozuvlar - pastdagi tugma\n"
                 "/rasm - hozirgi kadr\n"
-                "/video 30 - 30 soniyalik video\n"
+                "/video 30 - hozirdan 30 soniyalik video\n"
+                "/video 14:43 14:45 - shu vaqtdagi yozuv\n"
+                "/tekshir 14:43 14:45 - shu vaqtda kim kirdi/chiqdi (AI)\n"
                 "/holat - ulanish holati")
         kb = webapp_kb()
         if kb is None:
@@ -189,8 +192,22 @@ def build_bot(settings, hub, store):
 
     @dp.message(Command("video"), allowed)
     async def video(m: Message, command: CommandObject):
+        args = (command.args or "").strip()
+        if ":" in args:                                  # /video 14:43 14:45 — shu vaqt yozuvi
+            from .door_bot import RANGE_HELP, parse_range, range_minutes
+            from .presence import TZ
+            from datetime import date as _date, datetime as _dt
+            try:
+                d, a, b = parse_range(args, _dt.now(TZ).date() if TZ else _date.today())
+                if not 0 < range_minutes(a, b) <= VIDEO_MAX_MIN:
+                    raise ValueError
+            except (ValueError, TypeError):
+                await m.answer(RANGE_HELP.format(cmd="video", mins=VIDEO_MAX_MIN), parse_mode="HTML")
+                return
+            asyncio.create_task(door_bot.send_range(m.chat.id, d, a, b))
+            return
         try:
-            sec = int(command.args or 30)
+            sec = int(args or 30)
         except ValueError:
             sec = 30
         await notifier.send_clip(m.chat.id, min(max(sec, 3), settings.clip_max_sec))
@@ -216,7 +233,8 @@ def build_bot(settings, hub, store):
     notifier.presence = presence
 
     from .door_bot import DoorBot                        # /eshik — eshikni SD yozuvlardan o'rganish
-    DoorBot(bot, store, hub, settings, presence.frigate if presence else None).register(dp, allowed)
+    door_bot = DoorBot(bot, store, hub, settings, presence.frigate if presence else None)
+    door_bot.register(dp, allowed)
 
     @dp.message()
     async def other(m: Message):

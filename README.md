@@ -15,6 +15,7 @@ orqali xuddi V380 Pro ilovasi kabi ulanadi.
 | Kamerani burish (PTZ) | ▲ ◀ ▶ ▼ ni bosib turing |
 | Chiroq: yoq / o'chir / avto | 💡 Chiroq |
 | Rasm, 30 s video → chatga | 📸, 🎥 tugmalari yoki `/rasm`, `/video 30` |
+| Istalgan vaqt yozuvi → chatga (Frigate yoki SD-karta, 15 daqiqagacha) | `/video 14:43 14:45`, `/video 21.12 14:43 14:45` |
 | SD-karta: kun tanlash, 24 soatlik vaqt chizig'i | 💾 SD-karta |
 | SD-karta ijrosi: istalgan joydan, 1×–32×, ±10 s | 💾 SD-karta → ▶ |
 | SD-kartadan MP4 yuklab olish (30 s – 5 daq) → chatga | ⬇ tugmasi |
@@ -30,7 +31,7 @@ orqali xuddi V380 Pro ilovasi kabi ulanadi.
 
 **Muhim:** bu V380 ning rasmiy API'si emas. Protokol ochiq manbali
 [cimplesid/v380-mac](https://github.com/cimplesid/v380-mac) (MIT) dan Python'ga
-ko'chirilgan va soxta kamera bilan 77 ta avtomatik testda sinalgan,
+ko'chirilgan va soxta kamera bilan 78 ta avtomatik testda sinalgan,
 lekin **sizning haqiqiy kamerangizda hali sinalmagan**.
 
 ## Kerakli narsalar (faqat 4 ta)
@@ -162,7 +163,7 @@ app/        bot (aiogram), mini app serveri (aiohttp), SD-karta xizmati, interfe
 frigate/    Frigate servisi: Dockerfile, config.template.yml, start.sh (Railway Root Directory: /frigate)
 v380cam/    V380 relay protokoli: session.py (login, jonli, SD, gaplashish, PTZ), audio, dekoder, MP4
 tools/      Windows diagnostika: probe, set_password
-tests/      soxta V380 bulut va 77 ta avtomatik test:  python -m tests.test_all
+tests/      soxta V380 bulut va 78 ta avtomatik test:  python -m tests.test_all
 ```
 
 ## Litsenziyalar

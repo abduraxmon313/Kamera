@@ -36,6 +36,14 @@ def _word(label: str) -> str:
     return "odam" if label == "person" else LABELS.get(label, label).lower()
 
 
+RANGE_HELP = ("Foydalanish: <b>/{cmd} 14:43 14:45</b> (bugun)\n"
+              "yoki <b>/{cmd} 21.12 14:43 14:45</b> — oraliq {mins} daqiqagacha.")
+
+
+def range_minutes(a, b) -> float:
+    return ((b[0] * 3600 + b[1] * 60 + b[2]) - (a[0] * 3600 + a[1] * 60 + a[2])) / 60
+
+
 def parse_range(args: str, today: date):
     """'14:08 14:10' | '21.12 14:08 14:10' | '2026-12-21 14:08 14:10' -> (sana, (h,m), (h,m))."""
     parts = (args or "").split()
@@ -296,6 +304,35 @@ class DoorBot:
             self.busy = False
             if not keep:
                 shutil.rmtree(tmp, ignore_errors=True)
+
+    async def send_range(self, chat_id, d, a, b):
+        """/video 14:43 14:45 — shu oraliq yozuvini (Frigate, bo'lmasa SD) chatga MP4 qilib yuboradi."""
+        from aiogram.types import FSInputFile
+        tmp = tempfile.mkdtemp(prefix="video_")
+        span = f"{a[0]:02d}:{a[1]:02d}–{b[0]:02d}:{b[1]:02d}"
+        msg = await self.bot.send_message(chat_id, f"🎥 {d.strftime('%d.%m')} {span} yozuvini tayyorlayapman…")
+        try:
+            files, source = await self._fetch_range(d, a, b, tmp)
+            if not files:
+                await msg.edit_text(f"{span} oralig'ida yozuv topilmadi (Frigate'da ham, SD-kartada ham).")
+                return
+            sent = 0
+            for i, (path, _, _) in enumerate(files, 1):
+                if os.path.getsize(path) > 49 * 1024 * 1024:
+                    await self.bot.send_message(chat_id, "❌ Video 50 MB dan katta — qisqaroq oraliq yozing.")
+                    continue
+                part = f" ({i}/{len(files)}-qism)" if len(files) > 1 else ""
+                await self.bot.send_video(
+                    chat_id, FSInputFile(path, filename=f"kamera_{d.strftime('%d.%m')}_{span.replace(':', '-').replace('–', '_')}.mp4"),
+                    caption=f"🎥 {d.strftime('%d.%m')} {span}{part} — {source}", supports_streaming=True)
+                sent += 1
+            if sent:
+                await msg.delete()
+        except Exception as e:
+            log.exception("video yuborish xatosi")
+            await msg.edit_text(f"❌ Xato: {e}")
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
 
     async def ask_example(self, chat_id):
         """Eshikdan o'tgan bitta odamni ko'rsatib, yo'nalishni so'raydi."""
