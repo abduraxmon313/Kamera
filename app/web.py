@@ -151,10 +151,18 @@ def build_app(settings, hub, notifier, store=None) -> web.Application:
             aspect = float(d.get("aspect") or 1.0)
             if len(line) != 2 or line[0] == line[1]:
                 raise ValueError
+            region = d.get("region")
+            if region is not None:
+                region = [min(1.0, max(0.0, float(v))) for v in region[:4]]
+                if len(region) != 4 or region[2] <= 0 or region[3] <= 0:
+                    raise ValueError
+            else:
+                from .doorgeo import door_region
+                region = door_region(line, aspect)
         except (KeyError, TypeError, ValueError):
             return web.json_response({"ok": False, "error": "chiziq noto'g'ri"}, status=400)
         await store.set("door", {"line": line, "inside": inside, "aspect": round(aspect, 4), "source": "manual",
-                                 "confirmed": True, "wrong": 0, "visible": True})
+                                 "confirmed": True, "wrong": 0, "visible": True, "region": region})
         dw = getattr(hub, "doorwatch", None)
         if dw is not None:                                   # chizilgan paytdagi kadrni namuna qilib olamiz
             asyncio.create_task(dw.set_reference(line))

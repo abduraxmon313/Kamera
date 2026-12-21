@@ -21,8 +21,9 @@ from aiogram.filters import Command
 from aiogram.types import (BufferedInputFile, CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup,
                            Message, WebAppInfo)
 
-from .doorgeo import crossing, crossing_index
-from .doorlearn import PersonDetector, draw_door, example_strip, examples, learn_door, track_video
+from .doorgeo import crossing, crossing_index, door_region, second_lens
+from .doorlearn import (PersonDetector, draw_door, example_strip, examples, learn_door, only_region,
+                        track_video)
 from .presence import LABELS, TZ
 
 log = logging.getLogger("door.bot")
@@ -147,7 +148,11 @@ class DoorBot:
 
     async def _present(self, chat_id, msg, tracks, frames, aspect, tmp, title) -> bool:
         """Izlardan eshikni topib, rasm bilan "to'g'rimi?" deb so'raydi. True — sessiya ochildi."""
+        region = second_lens(aspect)                      # eshik faqat 2-kamerada; 1-kamera e'tiborsiz
+        tracks = only_region(tracks, region)
         door = learn_door(tracks, aspect)
+        if door:
+            door["region"] = region or door_region(door["line"], aspect)
         if not door or not frames:
             btn = self._editor_btn()
             await msg.edit_text("Videoda eshikdan kirib-chiqayotgan odam yoki mashina topilmadi. "
@@ -223,7 +228,9 @@ class DoorBot:
             for path, t0, is_local in files:
                 base[path] = (t0, is_local)
                 await self._analyze(path, tracks, frames, aspect)
-            moving = [t for t in tracks if len(t.pts) >= 4 and t.length(aspect[0]) > 0.08]
+            door0 = self.store.get("door") or {}
+            region = door0.get("region") or second_lens(aspect[0])
+            moving = [t for t in only_region(tracks, region) if len(t.pts) >= 4 and t.length(aspect[0]) > 0.08]
 
             def clock(tr, i=0):
                 t0, is_local = base.get(tr.clip, (0, False))

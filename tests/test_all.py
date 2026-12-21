@@ -422,6 +422,13 @@ async def presence_tests():
     await asyncio.sleep(2.5)
     check("kuzatuvchi: mashina eshikdan kirdi, turgan/o'tib ketgan mashina — xabar yo'q",
           sent[-1] == ("in", None) and len(sent) == 3, str(sent))
+    await st.set("door", {"line": [[0.4, 0.55], [0.4, 0.95]], "inside": -1, "region": [0.0, 0.5, 1.0, 0.5]})
+    n1 = len(sent)
+    ff.evs = [ev(9, [(0.1, 0.3), (0.7, 0.3)]),                  # 1-kamerada (yuqori linza) eshik x'idan o'tdi
+              ev(10, [(0.1, 0.75), (0.7, 0.75)])]               # 2-kamerada eshikdan o'tdi
+    await asyncio.sleep(2.5)
+    check("1-kamera e'tiborsiz: faqat 2-kameradagi o'tish xabar qilinadi", sent[n1:] == [("in", None)], str(sent[n1:]))
+    await st.set("door", door)
     from app.presence import caption as _cap
     check("mashina xabari matni", "Mashina</b> kirdi" in _cap("in", None, now, "car"))
     await st.set("door", {})
@@ -506,6 +513,9 @@ async def presence_tests():
         d = st.get("door")
         check("/api/door: qo'lda chizilgan eshik saqlandi", r.status == 200 and d["line"][0] == [0.5, 0.2]
               and d["confirmed"] and d["source"] == "manual")
+        r = await client.post("/api/door", headers=H, json={"line": [[0.5, 0.6], [0.5, 0.9]], "inside": 1,
+                                                              "aspect": 0.889, "region": [0, 0.5, 1, 0.5]})
+        check("/api/door: eshik linzasi (2-kamera) saqlanadi", r.status == 200 and st.get("door")["region"] == [0, 0.5, 1, 0.5])
         r = await client.post("/api/door", headers=H, json={"line": [[0.5, 0.2], [0.5, 0.2]], "inside": 1})
         check("/api/door: noto'g'ri chiziq rad etildi", r.status == 400)
     finally:

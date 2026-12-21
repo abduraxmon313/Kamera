@@ -30,7 +30,7 @@ orqali xuddi V380 Pro ilovasi kabi ulanadi.
 
 **Muhim:** bu V380 ning rasmiy API'si emas. Protokol ochiq manbali
 [cimplesid/v380-mac](https://github.com/cimplesid/v380-mac) (MIT) dan Python'ga
-ko'chirilgan va soxta kamera bilan 75 ta avtomatik testda sinalgan,
+ko'chirilgan va soxta kamera bilan 77 ta avtomatik testda sinalgan,
 lekin **sizning haqiqiy kamerangizda hali sinalmagan**.
 
 ## Kerakli narsalar (faqat 4 ta)
@@ -113,7 +113,9 @@ Har 2 daqiqada va kamera burilgandan 5 s keyin hozirgi kadr namuna bilan ko'rini
 solishtiriladi (ORB + RANSAC), siljish topilib eshik chizig'i ham shuncha suriladi. Ikki linzali kamerada
 faqat eshik turgan linza solishtiriladi; kechki IQ rejim uchun alohida namuna o'zi qo'shiladi. Eshik
 kadrdan chiqib ketsa, bot aytadi va kirdi/chiqdi xabarlari kamera qaytguncha to'xtaydi. Mini app'da
-eshikni bitta linza (1-/2-kamera) ko'rinishida ham chizish mumkin — kattaroq va aniqroq.
+eshik **faqat 2-kamerada** (pastki linza) chiziladi: chizish rejimi uni o'zi ochadi. Kirdi/chiqdi hisobida
+1-kamera e'tiborsiz — bot u yerdagi harakatni hisoblamaydi, Frigate esa u yerda harakat qidirmaydi
+(`IGNORE_TOP_LENS=1`, standart; butun kadr kerak bo'lsa Frigate servisida `IGNORE_TOP_LENS=0`).
 
 ### Railway'da sozlash
 
@@ -160,7 +162,7 @@ app/        bot (aiogram), mini app serveri (aiohttp), SD-karta xizmati, interfe
 frigate/    Frigate servisi: Dockerfile, config.template.yml, start.sh (Railway Root Directory: /frigate)
 v380cam/    V380 relay protokoli: session.py (login, jonli, SD, gaplashish, PTZ), audio, dekoder, MP4
 tools/      Windows diagnostika: probe, set_password
-tests/      soxta V380 bulut va 75 ta avtomatik test:  python -m tests.test_all
+tests/      soxta V380 bulut va 77 ta avtomatik test:  python -m tests.test_all
 ```
 
 ## Litsenziyalar

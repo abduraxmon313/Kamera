@@ -84,6 +84,10 @@ cameras:
           roles:
             - detect
             - record
+    motion:
+      # IGNORE_TOP_LENS=1 (standart): ikki linzali kameraning yuqori linzasi (1-kamera) e'tiborsiz —
+      # kirdi/chiqdi faqat 2-kamerada (pastki linza) kuzatiladi. 0 — butun kadr.
+      mask: __MOTION_MASK__
     detect:
       enabled: true
       fps: 5

@@ -87,3 +87,32 @@ def crossing_index(line, pts, aspect: float = 1.0, band: float = 0.015) -> int:
             return i
     return max(0, len(list(pts)) - 1)
 
+
+def region_points(pts, region, margin: float = 0.01):
+    """Faqat eshik turgan linza (region = [x, y, eni, bo'yi]) ichidagi nuqtalar — boshqa linza e'tiborsiz."""
+    if not region:
+        return list(pts)
+    x, y, w, h = region
+    return [p for p in pts if x - margin <= p[0] <= x + w + margin and y - margin <= p[1] <= y + h + margin]
+
+
+def door_region(line, aspect: float = 1.0):
+    """Eshik chizig'i turgan linza: ikki linzali (ustma-ust) kadrda pastki/yuqori yarmi, aks holda butun kadr."""
+    mx, my = (line[0][0] + line[1][0]) / 2, (line[0][1] + line[1][1]) / 2
+    r = 1.0 / aspect if aspect else 1.0
+    if 0.95 <= r <= 1.3:
+        return [0.0, 0.0, 1.0, 0.5] if my < 0.5 else [0.0, 0.5, 1.0, 0.5]
+    if 3.2 <= aspect <= 4.2:
+        return [0.0, 0.0, 0.5, 1.0] if mx < 0.5 else [0.5, 0.0, 0.5, 1.0]
+    return [0.0, 0.0, 1.0, 1.0]
+
+
+def second_lens(aspect: float):
+    """Ikki linzali kamerada "2-kamera" (mini app'dagi kabi: pastki yoki o'ng yarmi); bitta linza — None."""
+    r = 1.0 / aspect if aspect else 1.0
+    if 0.95 <= r <= 1.3:
+        return [0.0, 0.5, 1.0, 0.5]
+    if 3.2 <= aspect <= 4.2:
+        return [0.5, 0.0, 0.5, 1.0]
+    return None
+

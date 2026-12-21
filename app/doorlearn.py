@@ -182,8 +182,24 @@ def track_video(path: str, det: PersonDetector, fps: float = 5.0, max_sec: float
 
 
 # ---------------------------------------------------------------------------- eshikni topish
-def learn_door(tracks: List[Track], aspect: float = 1.0) -> Optional[dict]:
-    """Izlardan eshik chizig'ini taxmin qiladi. Ishonch past bo'lsa ham natija beradi (confidence bilan)."""
+def only_region(tracks: List[Track], region) -> List[Track]:
+    """Izlarni faqat berilgan linza ichidagi nuqtalar bilan qoldiradi (boshqa linza e'tiborsiz)."""
+    if not region:
+        return tracks
+    x, y, w, h = region
+    out = []
+    for t in tracks:
+        keep = [i for i, (_, px, py) in enumerate(t.pts) if x <= px <= x + w and y <= py <= y + h]
+        if keep:
+            out.append(Track(pts=[t.pts[i] for i in keep], boxes=[t.boxes[i] for i in keep], clip=t.clip,
+                             label=t.label))
+    return out
+
+
+def learn_door(tracks: List[Track], aspect: float = 1.0, region=None) -> Optional[dict]:
+    """Izlardan eshik chizig'ini taxmin qiladi. Ishonch past bo'lsa ham natija beradi (confidence bilan).
+    region — faqat shu linza (masalan ikki linzali kameraning 2-kamerasi) ichida qidiriladi."""
+    tracks = only_region(tracks, region)
     good = [t for t in tracks if len(t.pts) >= 4 and t.length(aspect) > 0.08]
     if len(good) < 2:
         return None
@@ -234,7 +250,7 @@ def learn_door(tracks: List[Track], aspect: float = 1.0) -> Optional[dict]:
             n_in += s == inside
             n_out += s != inside
     return {"line": line, "inside": inside, "aspect": round(aspect, 4), "confidence": round(conf, 2),
-            "tracks": len(good), "crossings": [n_in, n_out], "source": "sd", "confirmed": False,
+            "tracks": len(good), "crossings": [n_in, n_out], "source": "sd", "confirmed": False, "region": region,
             "center": [float(c[0] / aspect), float(c[1])]}
 
 

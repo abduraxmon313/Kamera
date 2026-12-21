@@ -16,7 +16,7 @@ from typing import Any, Dict, List, Optional
 
 import aiohttp
 
-from .doorgeo import direction
+from .doorgeo import direction, region_points
 
 log = logging.getLogger("presence")
 
@@ -249,7 +249,8 @@ class PresenceWatcher:
                 await self.remind()
             return
         if st["cross"] is None:
-            st["cross"] = direction(door, event_points(ev), door.get("aspect", 1.0))
+            pts = region_points(event_points(ev), door.get("region"))     # boshqa linza (1-kamera) e'tiborsiz
+            st["cross"] = direction(door, pts, door.get("aspect", 1.0)) if len(pts) >= 2 else None
             st["cross_t"] = now
         if st["cross"]:
             wait_face = is_person and not name and not ended and now - st["cross_t"] < FACE_WAIT_SEC
