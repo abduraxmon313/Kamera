@@ -3,353 +3,693 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
-<title>DOM kamera</title>
+<title>Kamera</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
+  /* ===== IntizomAI dizayn tizimi (lib/theme/app_theme.dart) asosida ===== */
+  @font-face { font-family: Inter; font-weight: 400; font-display: swap; src: url(/static/fonts/inter-regular.woff2) format("woff2"); }
+  @font-face { font-family: Inter; font-weight: 500; font-display: swap; src: url(/static/fonts/inter-medium.woff2) format("woff2"); }
+  @font-face { font-family: Inter; font-weight: 600; font-display: swap; src: url(/static/fonts/inter-semibold.woff2) format("woff2"); }
+  @font-face { font-family: Inter; font-weight: 700; font-display: swap; src: url(/static/fonts/inter-bold.woff2) format("woff2"); }
+
   :root {
-    --bg: var(--tg-theme-bg-color, #0f1115);
-    --fg: var(--tg-theme-text-color, #e8eaed);
-    --muted: var(--tg-theme-hint-color, #8a8f98);
-    --card: var(--tg-theme-secondary-bg-color, #1a1d23);
-    --accent: var(--tg-theme-button-color, #2f7cf6);
-    --accent-fg: var(--tg-theme-button-text-color, #fff);
-    --c1: #2f7cf6; --c2: #e2a336; --c3: #e5484d; --ok: #2fb36b;
+    --canvas: #F4F6F8; --paper: #FFFFFF; --paper2: #EFF2F5; --paper3: #E5E9EE; --paper4: #D9DFE6;
+    --ink: #0B1720; --ink2: #56636F; --ink3: #5E6A76; --line: #E6EAEE; --line2: #CBD3DB;
+    --brand: #0B7C9B; --on-brand: #FFFFFF; --brand-text: #0A7592; --brand-tint: #E2F4F9; --brand-tint-fg: #0A4F63;
+    --danger: #CF3F3A; --danger-tint: #FBEBEA; --success: #18794E; --ember: #E8590C;
+    --seg-bg: var(--paper3); --seg-thumb: var(--paper); --thumb-shadow: 0 1px 4px rgba(11,23,32,.08);
+    --card-border: none; --scrim: rgba(0,0,0,.32);
+    --r-xs: 6px; --r-sm: 8px; --r-md: 12px; --r-lg: 16px; --r-xl: 22px;
+    --ease: cubic-bezier(.33,1,.68,1);
+  }
+  [data-theme="dark"] {
+    --canvas: #0A0F14; --paper: #121920; --paper2: #19222B; --paper3: #222D38; --paper4: #2C3946;
+    --ink: #EEF3F7; --ink2: #9BA8B4; --ink3: #8A97A3; --line: #222C36; --line2: #364452;
+    --brand: #2CC4E4; --on-brand: #04222B; --brand-text: #2CC4E4; --brand-tint: #0E2F3A; --brand-tint-fg: #BFEFFA;
+    --danger: #F2817B; --danger-tint: #3A1B1B; --success: #3FB97F; --ember: #FF8A4C;
+    --seg-bg: var(--paper2); --seg-thumb: var(--paper4); --thumb-shadow: none;
+    --card-border: 1px solid var(--line); --scrim: rgba(0,0,0,.6);
   }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-  html, body { margin: 0; background: var(--bg); color: var(--fg);
-    font: 15px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
-  .wrap { max-width: 900px; margin: 0 auto; padding: 10px 12px 24px; }
-  .video { position: relative; background: #000; border-radius: 12px; overflow: hidden;
-    aspect-ratio: 16 / 9; max-height: 82vh; display: grid; place-items: center; touch-action: none; }
-  .video img, .video canvas { width: 100%; height: 100%; object-fit: contain; display: block; }
-  .overlay { position: absolute; inset: 0; display: grid; place-items: center; color: #cfd3da;
-    text-align: center; padding: 16px; font-size: 14px; background: rgba(0,0,0,.35); }
-  .badge { position: absolute; bottom: 8px; left: 8px; display: flex; gap: 6px; align-items: center;
-    background: rgba(0,0,0,.6); color: #fff; padding: 3px 9px; border-radius: 999px; font-size: 12px; }
-  .dot { width: 8px; height: 8px; border-radius: 50%; background: #999; }
-  .dot.live { background: var(--c3); animation: pulse 1.4s infinite; }
-  .dot.play { background: var(--ok); }
-  @keyframes pulse { 50% { opacity: .35; } }
-  .corner { position: absolute; top: 8px; right: 8px; display: flex; gap: 6px; }
-  .ibtn { background: rgba(0,0,0,.55); color: #fff; border: 0; border-radius: 8px;
-    min-width: 34px; height: 34px; font-size: 17px; }
-  .tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 10px 0; background: var(--card);
-    padding: 4px; border-radius: 12px; }
-  .tabs button { border: 0; background: transparent; color: var(--fg); padding: 9px; border-radius: 9px;
-    font-size: 15px; font-weight: 600; }
-  .tabs button.on { background: var(--accent); color: var(--accent-fg); }
-  .card { background: var(--card); border-radius: 12px; padding: 10px 12px; margin-top: 10px; }
-  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-  button.act { background: var(--accent); color: var(--accent-fg); border: 0; border-radius: 10px;
-    padding: 11px 10px; font-size: 15px; font-weight: 600; }
-  button.sec { background: rgba(127,127,127,.18); color: var(--fg); border: 0; border-radius: 10px;
-    padding: 9px 10px; font-size: 14px; font-weight: 600; }
-  button.sec.on { background: var(--accent); color: var(--accent-fg); }
-  button:disabled { opacity: .45; }
-  .ctl { display: grid; grid-template-columns: 150px 1fr; gap: 14px; align-items: center; }
-  .pad { display: grid; grid-template-columns: repeat(3, 46px); grid-template-rows: repeat(3, 46px); gap: 4px;
-    justify-content: center; }
-  .pad button { border: 0; border-radius: 10px; background: rgba(127,127,127,.2); color: var(--fg);
-    font-size: 20px; touch-action: none; user-select: none; -webkit-user-select: none; }
-  .pad button:active, .pad button.held { background: var(--accent); color: var(--accent-fg); }
-  .side { display: grid; gap: 8px; }
-  .talk { padding: 14px 10px; font-size: 16px; touch-action: none; user-select: none; -webkit-user-select: none; }
-  .talk.held { background: var(--c3) !important; }
-  .seg { display: flex; background: rgba(127,127,127,.15); border-radius: 10px; padding: 3px; gap: 3px; }
-  .seg button { flex: 1; border: 0; background: transparent; color: var(--fg); padding: 7px 4px;
-    border-radius: 8px; font-size: 13px; font-weight: 600; }
-  .seg button.on { background: var(--accent); color: var(--accent-fg); }
-  .label { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
-  .day { display: grid; grid-template-columns: 44px 1fr 44px; gap: 6px; }
-  .day input { width: 100%; background: rgba(127,127,127,.15); color: var(--fg); border: 0; border-radius: 10px;
-    padding: 9px; font-size: 15px; text-align: center; }
-  .timeline { position: relative; height: 46px; margin-top: 10px; background: rgba(127,127,127,.15);
-    border-radius: 8px; overflow: hidden; touch-action: none; }
-  .timeline .s { position: absolute; top: 6px; bottom: 16px; min-width: 2px; border-radius: 2px; }
-  .timeline .t1 { background: var(--c1); } .timeline .t2 { background: var(--c2); } .timeline .t3 { background: var(--c3); }
-  .timeline .hr { position: absolute; bottom: 1px; font-size: 9px; color: var(--muted); transform: translateX(-50%); }
-  .timeline .cur { position: absolute; top: 0; bottom: 0; width: 2px; background: #fff; box-shadow: 0 0 3px #000; display: none; }
-  .pbar { display: flex; align-items: center; gap: 10px; }
-  .pp { width: 44px; height: 44px; flex: none; border: 0; border-radius: 50%; background: var(--accent);
-    color: var(--accent-fg); font-size: 18px; display: grid; place-items: center; }
-  .pt { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; min-width: 46px; text-align: center; }
-  .scrub { position: relative; flex: 1; height: 26px; display: flex; align-items: center; touch-action: none; }
-  .scrub .track, .scrub .fill { position: absolute; top: 50%; transform: translateY(-50%); height: 5px; border-radius: 3px; }
-  .scrub .track { left: 0; right: 0; background: rgba(127,127,127,.3); }
-  .scrub .fill { left: 0; width: 0; background: var(--accent); }
-  .scrub .knob { position: absolute; top: 50%; left: 0; width: 15px; height: 15px; border-radius: 50%;
-    background: #fff; box-shadow: 0 0 4px rgba(0,0,0,.6); transform: translate(-50%, -50%); }
-  .legend { display: flex; gap: 12px; font-size: 12px; color: var(--muted); margin-top: 6px; }
-  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
-  .list { margin-top: 8px; max-height: 320px; overflow: auto; }
-  .item { display: grid; grid-template-columns: 10px 1fr auto auto; gap: 10px; align-items: center;
-    padding: 9px 2px; border-bottom: 1px solid rgba(127,127,127,.15); }
-  .item .k { width: 10px; height: 28px; border-radius: 3px; }
-  .item small { color: var(--muted); }
-  .item.playing { background: rgba(47,124,246,.12); }
-  .speeds { display: flex; gap: 4px; flex-wrap: wrap; }
-  .speeds button { flex: 1; min-width: 40px; }
-  .muted { color: var(--muted); font-size: 12px; }
+  html, body { margin: 0; background: var(--canvas); color: var(--ink);
+    font: 400 15px/1.4 Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; letter-spacing: -.1px;
+    -webkit-font-smoothing: antialiased; }
+  button { font: inherit; color: inherit; border: 0; background: none; padding: 0; cursor: pointer; }
+  button:disabled { opacity: .45; cursor: default; }
+  .i { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 2;
+    stroke-linecap: round; stroke-linejoin: round; }
+  .i.fill { fill: currentColor; stroke: none; }
+  .num { font-variant-numeric: tabular-nums; }
   .hidden { display: none !important; }
-  .toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); background: #222; color: #fff;
-    padding: 9px 14px; border-radius: 10px; font-size: 14px; opacity: 0; transition: opacity .2s;
-    pointer-events: none; max-width: 90%; text-align: center; z-index: 9; }
-  .toast.show { opacity: .95; }
-  @media (max-width: 380px) { .ctl { grid-template-columns: 1fr; } }
+
+  .page { max-width: 640px; margin: 0 auto; padding: 8px 16px calc(28px + env(safe-area-inset-bottom)); }
+
+  /* ---- sarlavha ---- */
+  .head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 4px 14px; }
+  .head h1 { margin: 0; font-size: 22px; line-height: 1.2; font-weight: 700; letter-spacing: -.5px; }
+  .head p { margin: 2px 0 0; font-size: 13px; font-weight: 500; color: var(--ink2); display: flex; align-items: center; gap: 6px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ink3); flex: none; }
+  .dot.live { background: #E5484D; box-shadow: 0 0 0 0 rgba(229,72,77,.5); animation: ping 1.6s infinite; }
+  .dot.ok { background: var(--success); }
+  .dot.wait { background: var(--ember); }
+  @keyframes ping { 70% { box-shadow: 0 0 0 6px rgba(229,72,77,0); } 100% { box-shadow: 0 0 0 0 rgba(229,72,77,0); } }
+
+  /* ---- video sahnasi ---- */
+  .stage { position: relative; background: #000; border-radius: var(--r-lg); overflow: hidden;
+    aspect-ratio: 16 / 9; max-height: 72vh; touch-action: none; user-select: none; -webkit-user-select: none; }
+  .media { position: absolute; inset: 0; transform-origin: 0 0; will-change: transform; }
+  .media img, .media canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; }
+  .stage.full { position: fixed; inset: 0; z-index: 50; max-height: none; aspect-ratio: auto !important; border-radius: 0; }
+  .stage:fullscreen { max-height: none; aspect-ratio: auto !important; border-radius: 0; }
+  .glass { background: rgba(10,15,20,.55); color: #fff; -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
+  .chips { position: absolute; top: 10px; left: 10px; display: flex; gap: 6px; pointer-events: none; }
+  .chip { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px;
+    border-radius: 999px; font-size: 12px; font-weight: 600; letter-spacing: .1px; }
+  .chip .i { width: 14px; height: 14px; }
+  #hd-chip { padding: 0 8px; font-size: 11px; letter-spacing: .4px; }
+  #zoom-chip { position: absolute; bottom: 12px; left: 12px; }
+  .vbtns { position: absolute; right: 10px; bottom: 10px; display: flex; gap: 8px; }
+  .vbtn { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; }
+  .stage.full .vbtns, .stage:fullscreen .vbtns { bottom: calc(14px + env(safe-area-inset-bottom)); right: calc(14px + env(safe-area-inset-right)); }
+  .stage.full .chips, .stage:fullscreen .chips { top: calc(12px + env(safe-area-inset-top)); left: calc(12px + env(safe-area-inset-left)); }
+  .loader { position: absolute; inset: 0; display: grid; place-items: center; align-content: center; gap: 10px;
+    color: #E8ECF0; text-align: center; padding: 20px; background: rgba(0,0,0,.4); font-size: 14px; font-weight: 500; }
+  .loader small { display: block; color: #A9B3BD; font-size: 12px; font-weight: 400; margin-top: 2px; }
+  .spin { width: 28px; height: 28px; border-radius: 50%; border: 3px solid rgba(255,255,255,.22);
+    border-top-color: #fff; animation: rot .8s linear infinite; }
+  @keyframes rot { to { transform: rotate(360deg); } }
+  .chip .spin { width: 12px; height: 12px; border-width: 2px; }
+
+  /* ---- segment tanlagich (SegmentTabs) ---- */
+  .seg { position: relative; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; height: 40px; padding: 2px;
+    background: var(--seg-bg); border-radius: var(--r-md); }
+  .seg .thumb { position: absolute; top: 2px; bottom: 2px; left: 2px; border-radius: calc(var(--r-md) - 3px);
+    background: var(--seg-thumb); box-shadow: var(--thumb-shadow); transition: transform .24s var(--ease), width .24s var(--ease); }
+  .seg button { position: relative; z-index: 1; font-size: 13px; font-weight: 500; color: var(--ink2);
+    display: flex; align-items: center; justify-content: center; gap: 6px; min-width: 0; padding: 0 4px; transition: color .16s; }
+  .seg button .i { width: 16px; height: 16px; }
+  .seg button.on { color: var(--ink); font-weight: 600; }
+  .seg.sm { height: 34px; }
+  .seg.sm button { font-size: 12.5px; }
+  .tabs { margin: 14px 0 4px; }
+
+  /* ---- karta, bo'lim ---- */
+  .card { background: var(--paper); border: var(--card-border); border-radius: var(--r-lg); }
+  .pad16 { padding: 16px; }
+  .sec { display: flex; align-items: center; justify-content: space-between; padding: 22px 4px 10px;
+    font-size: 13px; font-weight: 600; color: var(--ink2); }
+  .sec .cnt { font-weight: 500; margin-left: 8px; }
+  .sec button { color: var(--brand-text); font-size: 13px; font-weight: 600; padding: 4px 0 4px 12px; }
+  .row { display: flex; align-items: center; gap: 12px; }
+  .divider { height: 1px; background: var(--line); margin: 0 16px; }
+  .caption { font-size: 12px; font-weight: 500; color: var(--ink3); }
+
+  /* ---- tugmalar ---- */
+  .btn { height: 50px; border-radius: var(--r-md); padding: 0 18px; display: inline-flex; align-items: center;
+    justify-content: center; gap: 8px; font-size: 15px; font-weight: 600; letter-spacing: -.1px; transition: transform .12s, background .16s; }
+  .btn:active:not(:disabled) { transform: scale(.98); }
+  .btn.primary { background: var(--brand); color: var(--on-brand); }
+  .btn.tonal { background: var(--brand-tint); color: var(--brand-tint-fg); }
+  .btn.ghost { background: var(--paper2); color: var(--ink); }
+  .btn.text { height: 44px; color: var(--brand-text); font-size: 14px; padding: 0 8px; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .iconbtn { width: 44px; height: 44px; border-radius: var(--r-md); display: grid; place-items: center; color: var(--ink2); }
+  .iconbtn:active { background: var(--paper2); }
+
+  /* ---- boshqaruv: PTZ doira + gapirish ---- */
+  .ctl { display: grid; grid-template-columns: 168px 1fr; gap: 14px; align-items: stretch; }
+  .dpad { position: relative; width: 168px; height: 168px; border-radius: 50%; background: var(--paper2); }
+  .dpad .d { position: absolute; width: 56px; height: 56px; border-radius: 50%; display: grid; place-items: center;
+    color: var(--ink2); touch-action: none; transition: background .12s, color .12s; }
+  .dpad .d .i { width: 24px; height: 24px; }
+  .dpad .up { top: 4px; left: 56px; } .dpad .down { bottom: 4px; left: 56px; }
+  .dpad .left { left: 4px; top: 56px; } .dpad .right { right: 4px; top: 56px; }
+  .dpad .d.held { background: var(--brand-tint); color: var(--brand-text); }
+  .dpad .hub { position: absolute; left: 56px; top: 56px; width: 56px; height: 56px; border-radius: 50%;
+    background: var(--paper); border: var(--card-border); display: grid; place-items: center; color: var(--ink3); box-shadow: var(--thumb-shadow); }
+  .talk { border-radius: var(--r-lg); background: var(--brand-tint); color: var(--brand-tint-fg); display: flex;
+    flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 12px; touch-action: none;
+    user-select: none; -webkit-user-select: none; transition: background .16s, color .16s; }
+  .talk .mic { width: 56px; height: 56px; border-radius: 50%; background: var(--brand); color: var(--on-brand);
+    display: grid; place-items: center; position: relative; }
+  .talk .mic .i { width: 26px; height: 26px; }
+  .talk b { font-size: 15px; font-weight: 600; }
+  .talk small { font-size: 12px; font-weight: 500; opacity: .8; margin-top: -8px; }
+  .talk.held { background: var(--danger); color: #fff; }
+  .talk.held .mic { background: #fff; color: var(--danger); }
+  .talk.held .mic::after { content: ""; position: absolute; inset: -6px; border-radius: 50%; border: 2px solid rgba(255,255,255,.7);
+    animation: ring 1.2s infinite var(--ease); }
+  @keyframes ring { from { transform: scale(.85); opacity: 1; } to { transform: scale(1.35); opacity: 0; } }
+  .lightrow { padding: 12px 16px 14px; display: flex; align-items: center; gap: 12px; }
+  .lightrow > span { display: flex; align-items: center; gap: 10px; font-weight: 500; color: var(--ink); white-space: nowrap; }
+  .lightrow > span .i { color: var(--ink2); }
+  .lightrow .seg { flex: 1; max-width: 260px; margin-left: auto; }
+  .actions { margin-top: 12px; }
+  .hint { text-align: center; margin-top: 10px; }
+
+  /* ---- SD: sana, vaqt chizig'i ---- */
+  .stepper { display: grid; grid-template-columns: 48px 1fr 48px; align-items: center; height: 52px; padding: 0 2px; }
+  .stepper .iconbtn { width: 48px; height: 48px; }
+  .stepper label { position: relative; text-align: center; font-weight: 600; font-size: 15px; display: flex;
+    align-items: center; justify-content: center; gap: 8px; height: 44px; border-radius: var(--r-md); cursor: pointer; }
+  .stepper label .i { width: 18px; height: 18px; color: var(--ink2); }
+  .stepper label small { color: var(--ink2); font-weight: 500; }
+  .stepper input { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; cursor: pointer; }
+  .tl { position: relative; height: 44px; border-radius: var(--r-sm); background: var(--paper2); overflow: hidden; touch-action: none; cursor: pointer; }
+  .tl .s { position: absolute; top: 8px; bottom: 8px; min-width: 2px; border-radius: 3px; }
+  .t1 { background: var(--brand); } .t2 { background: var(--ember); } .t3 { background: var(--danger); }
+  .tl .cur { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--ink); display: none; }
+  .tl .cur::before { content: ""; position: absolute; top: -1px; left: -4px; width: 10px; height: 10px; border-radius: 50%; background: var(--ink); }
+  .ticks { position: relative; height: 18px; margin-top: 6px; }
+  .ticks span { position: absolute; transform: translateX(-50%); font-size: 11px; font-weight: 500; color: var(--ink3); }
+  .ticks span:first-child { transform: none; } .ticks span:last-child { transform: translateX(-100%); }
+  .legend { display: flex; gap: 14px; margin-top: 10px; font-size: 12px; font-weight: 500; color: var(--ink2); }
+  .legend i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; }
+
+  /* ---- pleer (YouTube uslubi) ---- */
+  .pbar { display: flex; align-items: center; gap: 10px; }
+  .pp { width: 44px; height: 44px; border-radius: 50%; background: var(--brand); color: var(--on-brand); display: grid; place-items: center; flex: none; }
+  .pp .i { width: 18px; height: 18px; }
+  .pt { font-size: 12px; font-weight: 500; color: var(--ink2); min-width: 40px; text-align: center; }
+  .scrub { position: relative; flex: 1; height: 32px; touch-action: none; cursor: pointer; }
+  .scrub .track, .scrub .fill { position: absolute; top: 50%; height: 4px; margin-top: -2px; border-radius: 2px; }
+  .scrub .track { left: 0; right: 0; background: var(--paper3); }
+  .scrub .fill { left: 0; width: 0; background: var(--brand); }
+  .scrub .knob { position: absolute; top: 50%; left: 0; width: 16px; height: 16px; margin: -8px 0 0 -8px; border-radius: 50%;
+    background: var(--brand); box-shadow: 0 0 0 4px color-mix(in srgb, var(--brand) 20%, transparent); transition: transform .12s; }
+  .scrub.drag .knob { transform: scale(1.25); }
+  .scrub .tip { position: absolute; bottom: 30px; transform: translateX(-50%); background: var(--ink); color: var(--paper);
+    font-size: 12px; font-weight: 600; padding: 3px 8px; border-radius: var(--r-xs); display: none; white-space: nowrap; }
+  .scrub.drag .tip { display: block; }
+  .pctl { display: flex; align-items: center; gap: 6px; margin-top: 12px; }
+  .pctl .seg { flex: 1; }
+
+  /* ---- yozuvlar ro'yxati (GroupCard + SettingTile) ---- */
+  .list { overflow: hidden; }
+  .item { display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 10px 8px 10px 14px; cursor: pointer; position: relative; }
+  .item + .item::before { content: ""; position: absolute; top: 0; left: 62px; right: 0; height: 1px; background: var(--line); }
+  .item:active { background: var(--paper2); }
+  .item.playing { background: var(--brand-tint); }
+  .item .ic { width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; flex: none; }
+  .item .ic .i { width: 18px; height: 18px; }
+  .ic.k1 { background: color-mix(in srgb, var(--brand) 14%, transparent); color: var(--brand-text); }
+  .ic.k2 { background: color-mix(in srgb, var(--ember) 14%, transparent); color: var(--ember); }
+  .ic.k3 { background: color-mix(in srgb, var(--danger) 14%, transparent); color: var(--danger); }
+  .item .tx { flex: 1; min-width: 0; }
+  .item .tx b { display: block; font-weight: 600; font-size: 15px; }
+  .item .tx small { display: block; color: var(--ink2); font-size: 13px; font-weight: 400; margin-top: 1px; }
+  .pill { display: inline-flex; align-items: center; height: 20px; padding: 0 6px; border-radius: var(--r-xs);
+    font-size: 11px; font-weight: 600; background: color-mix(in srgb, var(--brand) 14%, transparent); color: var(--brand-text); margin-left: 6px; vertical-align: 1px; }
+  .empty { padding: 34px 20px; text-align: center; color: var(--ink2); }
+  .empty .ic { width: 52px; height: 52px; border-radius: 16px; background: var(--paper2); color: var(--ink3); display: grid; place-items: center; margin: 0 auto 12px; }
+  .empty .ic .i { width: 24px; height: 24px; }
+  .empty b { display: block; color: var(--ink); font-weight: 600; margin-bottom: 4px; }
+  .sk { height: 64px; display: flex; align-items: center; gap: 12px; padding: 0 14px; }
+  .sk i, .sk em { display: block; border-radius: 8px; background: linear-gradient(90deg, var(--paper2), var(--paper3), var(--paper2));
+    background-size: 200% 100%; animation: sh 1.2s infinite linear; }
+  .sk i { width: 36px; height: 36px; border-radius: 10px; } .sk em { height: 12px; flex: 1; max-width: 180px; }
+  @keyframes sh { to { background-position: -200% 0; } }
+
+  /* ---- pastki varaq, xabar ---- */
+  .scrim { position: fixed; inset: 0; background: var(--scrim); z-index: 60; opacity: 0; pointer-events: none; transition: opacity .24s; }
+  .scrim.show { opacity: 1; pointer-events: auto; }
+  .sheet { position: fixed; left: 0; right: 0; bottom: 0; z-index: 61; background: var(--paper); border-radius: var(--r-xl) var(--r-xl) 0 0;
+    padding: 8px 16px calc(16px + env(safe-area-inset-bottom)); transform: translateY(105%); transition: transform .28s var(--ease), visibility 0s .28s; max-width: 640px; margin: 0 auto;
+    visibility: hidden; }
+  .sheet.show { transform: none; visibility: visible; transition: transform .28s var(--ease); }
+  .sheet .handle { width: 36px; height: 4px; border-radius: 2px; background: var(--line2); margin: 0 auto 14px; }
+  .sheet h3 { margin: 0 4px; font-size: 20px; font-weight: 700; letter-spacing: -.4px; }
+  .sheet p { margin: 4px 4px 14px; color: var(--ink2); font-size: 14px; }
+  .opts { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+  .opt { height: 56px; border-radius: var(--r-md); background: var(--paper2); font-weight: 600; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; }
+  .opt small { font-size: 11.5px; font-weight: 500; color: var(--ink2); }
+  .opt:active { background: var(--brand-tint); color: var(--brand-tint-fg); }
+  .toast { position: fixed; left: 16px; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom)); z-index: 70; max-width: 520px; margin: 0 auto;
+    background: var(--ink); color: var(--paper); border-radius: var(--r-md); padding: 12px 14px; font-size: 14px; font-weight: 500;
+    display: flex; align-items: center; gap: 10px; opacity: 0; transform: translateY(8px); transition: opacity .2s, transform .2s; pointer-events: none; }
+  [data-theme="dark"] .toast { background: var(--paper3); color: var(--ink); }
+  .toast.show { opacity: 1; transform: none; }
+  .toast .i { width: 18px; height: 18px; }
+  .toast.ok .i { color: #3FB97F; } .toast.err .i { color: #F2817B; } .toast.info .i { color: #2CC4E4; }
+
+  @media (max-width: 370px) { .ctl { grid-template-columns: 1fr; justify-items: center; } .talk { width: 100%; min-height: 120px; } }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 </style>
 </head>
 <body>
-<div class="wrap">
-  <div class="video" id="video">
-    <img id="frame" alt="">
-    <canvas id="cv" class="hidden"></canvas>
-    <div class="overlay" id="overlay">Kameraga ulanmoqda…<br><span class="muted">4G kamera 5–20 soniyada javob beradi</span></div>
-    <div class="badge"><span class="dot" id="dot"></span><span id="badge">ULANMOQDA</span></div>
-    <div class="corner">
-      <button class="ibtn" id="sound" title="Ovoz">🔇</button>
-      <button class="ibtn" id="fs" title="To'liq ekran">⛶</button>
+<div class="page">
+  <header class="head">
+    <div>
+      <h1>Kamera</h1>
+      <p id="head-st"><span class="dot" id="head-dot"></span><span id="head-tx">Ulanmoqda…</span></p>
+    </div>
+  </header>
+
+  <!-- ===================== VIDEO ===================== -->
+  <div class="stage" id="stage">
+    <div class="media" id="media">
+      <img id="frame" alt="">
+      <canvas id="cv" class="hidden"></canvas>
+    </div>
+    <div class="loader" id="loader"><div class="spin"></div><div>Kameraga ulanmoqda<small>4G kamera 5–20 soniyada javob beradi</small></div></div>
+    <div class="chips">
+      <span class="chip glass" id="st-chip"><span class="spin"></span><span id="st-tx">Ulanmoqda</span></span>
+      <span class="chip glass hidden" id="hd-chip">HD</span>
+    </div>
+    <button class="chip glass hidden" id="zoom-chip"><span id="zoom-tx">2×</span><svg class="i" data-i="x"></svg></button>
+    <div class="vbtns">
+      <button class="vbtn glass" id="sound" aria-label="Ovoz"><svg class="i" data-i="volX"></svg></button>
+      <button class="vbtn glass" id="fs" aria-label="To'liq ekran"><svg class="i" data-i="max"></svg></button>
     </div>
   </div>
 
-  <div class="tabs">
-    <button id="tab-live" class="on">📹 Jonli</button>
-    <button id="tab-sd">💾 SD-karta</button>
+  <div class="seg sm hidden" id="lens" style="margin-top:10px">
+    <span class="thumb"></span>
+    <button data-v="both" class="on">Ikkala kamera</button><button data-v="a">1-kamera</button><button data-v="b">2-kamera</button>
+  </div>
+
+  <div class="seg tabs" id="tabs">
+    <span class="thumb"></span>
+    <button data-v="live" class="on"><svg class="i" data-i="radio"></svg>Jonli</button>
+    <button data-v="sd"><svg class="i" data-i="film"></svg>Yozuvlar</button>
   </div>
 
   <!-- ===================== JONLI ===================== -->
-  <div id="pane-live">
+  <section id="pane-live">
+    <div class="sec">Boshqaruv</div>
     <div class="card">
-      <div class="ctl">
-        <div>
-          <div class="label" style="text-align:center">Kamerani burish (bosib turing)</div>
-          <div class="pad">
-            <span></span><button data-dir="up">▲</button><span></span>
-            <button data-dir="left">◀</button><span></span><button data-dir="right">▶</button>
-            <span></span><button data-dir="down">▼</button><span></span>
+      <div class="pad16">
+        <div class="ctl">
+          <div class="dpad" aria-label="Kamerani burish">
+            <button class="d up" data-dir="up" aria-label="Yuqoriga"><svg class="i" data-i="chU"></svg></button>
+            <button class="d left" data-dir="left" aria-label="Chapga"><svg class="i" data-i="chL"></svg></button>
+            <button class="d right" data-dir="right" aria-label="O'ngga"><svg class="i" data-i="chR"></svg></button>
+            <button class="d down" data-dir="down" aria-label="Pastga"><svg class="i" data-i="chD"></svg></button>
+            <div class="hub"><svg class="i" data-i="move"></svg></div>
           </div>
+          <button class="talk" id="talk">
+            <span class="mic"><svg class="i" data-i="mic"></svg></span>
+            <b id="talk-tx">Gapirish</b>
+            <small id="talk-sub">Bosib turing</small>
+          </button>
         </div>
-        <div class="side">
-          <button class="act talk" id="talk">🎤 Bosib turib gapiring</button>
-          <div>
-            <div class="label">💡 Chiroq</div>
-            <div class="seg" id="light">
-              <button data-mode="on">Yoq</button><button data-mode="off">O'chir</button><button data-mode="auto">Avto</button>
-            </div>
-          </div>
+      </div>
+      <div class="divider"></div>
+      <div class="lightrow">
+        <span><svg class="i" data-i="bulb"></svg>Chiroq</span>
+        <div class="seg sm" id="light">
+          <span class="thumb"></span>
+          <button data-v="on">Yoqish</button><button data-v="off">O'chirish</button><button data-v="auto" class="on">Avto</button>
         </div>
       </div>
     </div>
-    <div class="grid2" style="margin-top:10px">
-      <button class="act" id="snap">📸 Rasm olish</button>
-      <button class="act" id="clip">🎥 30 s video</button>
+    <div class="grid2 actions">
+      <button class="btn primary" id="snap"><svg class="i" data-i="cam"></svg>Rasm olish</button>
+      <button class="btn tonal" id="clip"><svg class="i" data-i="vid"></svg>30 s video</button>
     </div>
-  </div>
+    <div class="caption hint">Rasm va video Telegram chatga yuboriladi</div>
+  </section>
 
-  <!-- ===================== SD-KARTA ===================== -->
-  <div id="pane-sd" class="hidden">
-    <div class="card">
-      <div class="day">
-        <button class="sec" id="prev">◀</button>
-        <input type="date" id="date">
-        <button class="sec" id="next">▶</button>
-      </div>
-      <div class="timeline" id="timeline"><div class="cur" id="cur"></div></div>
-      <div class="legend"><span><i style="background:var(--c1)"></i>Doimiy</span>
-        <span><i style="background:var(--c2)"></i>Harakat</span><span><i style="background:var(--c3)"></i>Signal</span></div>
+  <!-- ===================== YOZUVLAR (SD-karta) ===================== -->
+  <section id="pane-sd" class="hidden">
+    <div class="sec">Sana</div>
+    <div class="card stepper">
+      <button class="iconbtn" id="prev" aria-label="Oldingi kun"><svg class="i" data-i="chL"></svg></button>
+      <label><svg class="i" data-i="cal"></svg><span id="day-tx">Bugun</span><input type="date" id="date"></label>
+      <button class="iconbtn" id="next" aria-label="Keyingi kun"><svg class="i" data-i="chR"></svg></button>
     </div>
 
-    <div class="card hidden" id="player">
+    <div class="card pad16" style="margin-top:12px">
+      <div class="tl" id="tl"><div class="cur" id="cur"></div></div>
+      <div class="ticks"><span style="left:0">00:00</span><span style="left:25%">06:00</span><span style="left:50%">12:00</span><span style="left:75%">18:00</span><span style="left:100%">24:00</span></div>
+      <div class="legend"><span><i class="t1"></i>Doimiy</span><span><i class="t2"></i>Harakat</span><span><i class="t3"></i>Signal</span></div>
+    </div>
+
+    <div class="card pad16 hidden" id="player" style="margin-top:12px">
       <div class="pbar">
-        <button class="pp" id="pp" title="Pauza">⏸</button>
-        <span class="pt" id="p-cur">00:00</span>
+        <button class="pp" id="pp" aria-label="Pauza"><svg class="i fill" data-i="pause"></svg></button>
+        <span class="pt num" id="p-cur">0:00</span>
         <div class="scrub" id="scrub">
-          <div class="track"></div><div class="fill" id="p-fill"></div><div class="knob" id="p-knob"></div>
+          <div class="track"></div><div class="fill" id="p-fill"></div><div class="knob" id="p-knob"></div><div class="tip num" id="p-tip">0:00</div>
         </div>
-        <span class="pt" id="p-dur">00:00</span>
+        <span class="pt num" id="p-dur">0:00</span>
       </div>
-      <div class="row" style="justify-content:space-between; margin-top:10px">
-        <div class="row" style="gap:6px">
-          <button class="sec" id="back10">⏪ 10 s</button>
-          <button class="sec" id="fwd10">10 s ⏩</button>
+      <div class="pctl">
+        <button class="iconbtn" id="back10" aria-label="10 soniya orqaga"><svg class="i" data-i="rewind"></svg></button>
+        <div class="seg sm" id="speeds">
+          <span class="thumb"></span>
+          <button data-v="1" class="on">1×</button><button data-v="2">2×</button><button data-v="4">4×</button><button data-v="8">8×</button><button data-v="16">16×</button>
         </div>
-        <button class="sec" id="back-live">📹 Jonli</button>
+        <button class="iconbtn" id="fwd10" aria-label="10 soniya oldinga"><svg class="i" data-i="forward"></svg></button>
       </div>
-      <div class="label" style="margin-top:10px">Tezlik</div>
-      <div class="speeds" id="speeds">
-        <button class="sec on" data-s="1">1×</button><button class="sec" data-s="2">2×</button>
-        <button class="sec" data-s="4">4×</button><button class="sec" data-s="8">8×</button>
-        <button class="sec" data-s="16">16×</button><button class="sec" data-s="32">32×</button>
-      </div>
-      <div class="label" style="margin-top:10px">Shu joydan yuklab olish (Telegram chatga keladi)</div>
-      <div class="speeds" id="dl">
-        <button class="sec" data-sec="30">30 s</button><button class="sec" data-sec="60">1 daq</button>
-        <button class="sec" data-sec="180">3 daq</button><button class="sec" data-sec="300">5 daq</button>
+      <div class="grid2" style="margin-top:12px">
+        <button class="btn ghost" id="dl-open"><svg class="i" data-i="dl"></svg>Yuklab olish</button>
+        <button class="btn ghost" id="back-live"><svg class="i" data-i="radio"></svg>Jonli efir</button>
       </div>
     </div>
 
-    <div class="card">
-      <div class="row" style="justify-content:space-between"><b>Yozuvlar</b><span class="muted" id="count"></span></div>
-      <div class="list" id="list"><div class="muted">Yuklanmoqda…</div></div>
-    </div>
+    <div class="sec"><span>Yozuvlar<span class="cnt num" id="count"></span></span><button id="reload">Yangilash</button></div>
+    <div class="card list" id="list"></div>
+  </section>
+</div>
+
+<div class="scrim" id="scrim"></div>
+<div class="sheet" id="sheet" role="dialog" aria-modal="true">
+  <div class="handle"></div>
+  <h3>Yuklab olish</h3>
+  <p id="sheet-sub">Telegram chatga MP4 bo'lib keladi</p>
+  <div class="opts" id="dl">
+    <button class="opt" data-sec="30">30 soniya<small>~ tez</small></button>
+    <button class="opt" data-sec="60">1 daqiqa<small>&nbsp;</small></button>
+    <button class="opt" data-sec="180">3 daqiqa<small>&nbsp;</small></button>
+    <button class="opt" data-sec="300">5 daqiqa<small>~ uzoqroq</small></button>
   </div>
 </div>
-<div class="toast" id="toast"></div>
+<div class="toast" id="toast"><svg class="i" data-i="info"></svg><span id="toast-tx"></span></div>
 
 <script>
+// ============================================================== ikonkalar (Lucide, IntizomAI kabi)
+const ICONS = {
+  volX: '<path d="M11 5 6 9H2v6h4l5 4V5z"/><path d="m22 9-6 6"/><path d="m16 9 6 6"/>',
+  vol: '<path d="M11 5 6 9H2v6h4l5 4V5z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>',
+  max: '<path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/>',
+  min: '<path d="M8 3v3a2 2 0 0 1-2 2H3"/><path d="M21 8h-3a2 2 0 0 1-2-2V3"/><path d="M3 16h3a2 2 0 0 1 2 2v3"/><path d="M16 21v-3a2 2 0 0 1 2-2h3"/>',
+  chU: '<path d="m18 15-6-6-6 6"/>', chD: '<path d="m6 9 6 6 6-6"/>', chL: '<path d="m15 18-6-6 6-6"/>', chR: '<path d="m9 18 6-6-6-6"/>',
+  move: '<path d="M12 2v20"/><path d="m15 19-3 3-3-3"/><path d="m19 9 3 3-3 3"/><path d="M2 12h20"/><path d="m5 9-3 3 3 3"/><path d="m9 5 3-3 3 3"/>',
+  mic: '<path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/>',
+  cam: '<path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/>',
+  vid: '<path d="m16 13 5.22 3.48a.5.5 0 0 0 .78-.42V7.87a.5.5 0 0 0-.75-.43L16 10.5"/><rect x="2" y="6" width="14" height="12" rx="2"/>',
+  bulb: '<path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/>',
+  radio: '<circle cx="12" cy="12" r="2"/><path d="M16.24 7.76a6 6 0 0 1 0 8.49"/><path d="M7.76 16.24a6 6 0 0 1 0-8.49"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/><path d="M4.93 19.07a10 10 0 0 1 0-14.14"/>',
+  film: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M7 3v18"/><path d="M3 7.5h4"/><path d="M3 12h18"/><path d="M3 16.5h4"/><path d="M17 3v18"/><path d="M17 7.5h4"/><path d="M17 16.5h4"/>',
+  act: '<path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/>',
+  alert: '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
+  cal: '<path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/>',
+  play: '<path d="M7 4.5v15a1 1 0 0 0 1.5.86l12.5-7.5a1 1 0 0 0 0-1.72L8.5 3.64A1 1 0 0 0 7 4.5z"/>',
+  pause: '<rect x="6" y="4" width="4" height="16" rx="1.2"/><rect x="14" y="4" width="4" height="16" rx="1.2"/>',
+  rewind: '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M10.5 9.5v5"/><path d="M14 9.5h-1a1 1 0 0 0-1 1v3a1 1 0 0 0 1 1h1a1 1 0 0 0 1-1v-3a1 1 0 0 0-1-1z"/>',
+  forward: '<path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M9.5 9.5v5"/><path d="M13 9.5h-1a1 1 0 0 0-1 1v3a1 1 0 0 0 1 1h1a1 1 0 0 0 1-1v-3a1 1 0 0 0-1-1z"/>',
+  dl: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/>',
+  ok: '<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>',
+  err: '<circle cx="12" cy="12" r="10"/><path d="M12 8v4"/><path d="M12 16h.01"/>',
+  info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>',
+  off: '<path d="M12 20h.01"/><path d="M8.5 16.43a5 5 0 0 1 7 0"/><path d="M5 12.86a10 10 0 0 1 5.17-2.69"/><path d="M19 12.86a10 10 0 0 0-2-1.52"/><path d="M2 8.82a15 15 0 0 1 4.18-2.64"/><path d="M22 8.82a15 15 0 0 0-11.29-3.76"/><path d="m2 2 20 20"/>',
+  lock: '<rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
+  x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+};
+const svg = (n, cls = "i") => `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ""}</svg>`;
+function setIcon(el, n) { el.setAttribute("viewBox", "0 0 24 24"); el.setAttribute("aria-hidden", "true"); el.innerHTML = ICONS[n] || ""; }
+document.querySelectorAll("svg[data-i]").forEach(s => setIcon(s, s.dataset.i));
+
+// ============================================================== Telegram, mavzu
 const tg = window.Telegram && window.Telegram.WebApp;
 const initData = tg ? tg.initData : "";
-if (tg) { tg.ready(); tg.expand(); }
 const $ = (id) => document.getElementById(id);
-const img = $("frame"), overlay = $("overlay");
-const TYPE = { 1: "Doimiy", 2: "Harakat", 3: "Signal" };
-let ws = null, retry = 1000, lastUrl = null, view = "live";
-let recs = [], playing = null, playPos = 0, speed = 1, paused = false, scrubbing = false;
-const fmtDur = (s) => { s = Math.max(0, Math.round(s)); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60;
-  return (h ? h + ":" + pad2(m) : m + "") + ":" + pad2(x); };
-
-// ---------------- H.264 jonli dekod (WebCodecs) — yuqori sifat, silliq, kam kechikish ----------------
-const cv = $("cv"), cctx = cv.getContext("2d", { alpha: false });
-let vdec = null, vconf = false, vfail = false, vts = 0, vkeys = 0, vrendered = false, vwatch = null;
-let h264ok = (typeof window.VideoDecoder === "function" && typeof window.EncodedVideoChunk === "function");
-function showCanvas(on) { cv.classList.toggle("hidden", !on); img.classList.toggle("hidden", on); }
-function h264Fallback() {                       // WebCodecs ishlamasa — eski MJPEG ga qaytamiz
-  if (vfail) return; vfail = true; h264ok = false;
-  try { if (vdec && vdec.state !== "closed") vdec.close(); } catch (e) {}
-  vdec = null; vconf = false; showCanvas(false);
-  send({ t: "vmode", codec: "mjpeg" });
+function applyTheme() {
+  const dark = tg && tg.colorScheme ? tg.colorScheme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  const bg = getComputedStyle(document.documentElement).getPropertyValue("--canvas").trim();
+  try { tg && tg.setHeaderColor && tg.setHeaderColor(bg); tg && tg.setBackgroundColor && tg.setBackgroundColor(bg);
+        tg && tg.setBottomBarColor && tg.setBottomBarColor(bg); } catch (e) {}
 }
-function spsCodec(u8) {                          // Annex-B dagi SPS (NAL 7) dan 'avc1.PPCCLL' kodek satri
-  for (let i = 0; i + 6 < u8.length; i++) {
-    if (u8[i] === 0 && u8[i + 1] === 0 && u8[i + 2] === 1 && (u8[i + 3] & 0x1f) === 7)
-      return "avc1." + [u8[i + 4], u8[i + 5], u8[i + 6]].map(x => x.toString(16).padStart(2, "0")).join("");
-  }
-  return null;
+applyTheme();
+if (tg) {
+  tg.ready(); tg.expand();
+  try { tg.disableVerticalSwipes && tg.disableVerticalSwipes(); } catch (e) {}
+  tg.onEvent && tg.onEvent("themeChanged", applyTheme);
 }
-function ensureDecoder(key) {
-  if (vconf) return true;
-  if (!vdec) {
-    try {
-      vdec = new VideoDecoder({
-        output: (frame) => {
-          try {
-            if (cv.width !== frame.displayWidth || cv.height !== frame.displayHeight) {
-              cv.width = frame.displayWidth; cv.height = frame.displayHeight;
-              $("video").style.aspectRatio = frame.displayWidth + " / " + frame.displayHeight;
-            }
-            cctx.drawImage(frame, 0, 0);
-          } finally { frame.close(); }
-          vrendered = true;
-          overlay.classList.add("hidden"); if (!playing) { showCanvas(true); badge("live", "JONLI"); }
-        },
-        error: () => h264Fallback()
-      });
-    } catch (e) { h264Fallback(); return false; }
-  }
-  const codec = spsCodec(key);
-  if (!codec) return false;
-  try { vdec.configure({ codec, optimizeForLatency: true, hardwareAcceleration: "prefer-hardware" }); vconf = true; return true; }
-  catch (e) { h264Fallback(); return false; }
-}
-function onH264(u8) {
-  if (vfail || playing) return;                 // SD ijrosida JPEG ishlatiladi
-  const key = u8[1] === 1, payload = u8.subarray(2);
-  if (!vconf) {
-    if (!key) return;
-    if (!ensureDecoder(payload)) { if (++vkeys > 5) h264Fallback(); return; }  // SPS topilmasa — zaxiraga
-  }
-  if (!vwatch) vwatch = setTimeout(() => { if (!vrendered && !playing) h264Fallback(); }, 12000);  // kadr chiqmasa — zaxiraga
-  try { vdec.decode(new EncodedVideoChunk({ type: key ? "key" : "delta", timestamp: vts, data: payload })); vts += 1000; }
-  catch (e) { h264Fallback(); }
-}
-
-function toast(t) { const el = $("toast"); el.textContent = t; el.classList.add("show");
-  clearTimeout(el._t); el._t = setTimeout(() => el.classList.remove("show"), 2600); }
-function haptic() { try { tg && tg.HapticFeedback.impactOccurred("light"); } catch (e) {} }
-function badge(kind, text) { $("dot").className = "dot " + kind; $("badge").textContent = text; }
+const haptic = (k = "light") => { try { tg && tg.HapticFeedback.impactOccurred(k); } catch (e) {} };
 const pad2 = (n) => String(n).padStart(2, "0");
 const hms = (s) => { const d = new Date(s * 1000); return `${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}:${pad2(d.getUTCSeconds())}`; };
+const fmtDur = (s) => { s = Math.max(0, Math.round(s)); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60;
+  return (h ? h + ":" + pad2(m) : m) + ":" + pad2(x); };
+const durWords = (s) => { const m = Math.floor(s / 60), x = s % 60; return m ? `${m} daq${x ? " " + x + " s" : ""}` : `${x} s`; };
+
+function toast(text, kind = "info") {
+  const el = $("toast"); el.className = "toast show " + kind;
+  setIcon(el.querySelector("svg"), kind === "ok" ? "ok" : kind === "err" ? "err" : "info");
+  $("toast-tx").textContent = text;
+  clearTimeout(el._t); el._t = setTimeout(() => el.classList.remove("show"), 2800);
+}
+
+// ============================================================== segment tanlagichlar
+function segSet(seg, v) {
+  const btns = [...seg.querySelectorAll("button")], i = Math.max(0, btns.findIndex(b => b.dataset.v === String(v)));
+  btns.forEach((b, k) => b.classList.toggle("on", k === i));
+  const th = seg.querySelector(".thumb");
+  th.style.width = `calc((100% - 4px) / ${btns.length})`;
+  th.style.transform = `translateX(${i * 100}%)`;
+}
+function segInit(seg, onChange) {
+  segSet(seg, (seg.querySelector("button.on") || seg.querySelector("button")).dataset.v);
+  seg.querySelectorAll("button").forEach(b => b.addEventListener("click", () => {
+    if (b.classList.contains("on")) return; haptic("light"); segSet(seg, b.dataset.v); onChange(b.dataset.v);
+  }));
+}
+
+// ============================================================== holat
+const img = $("frame"), cv = $("cv"), cctx = cv.getContext("2d", { alpha: false }), loader = $("loader");
+const TYPE = { 1: "Doimiy", 2: "Harakat", 3: "Signal" }, TICON = { 1: "film", 2: "act", 3: "alert" };
+let ws = null, retry = 1000, lastUrl = null, view = "live", online = false;
+let recs = [], playing = null, playPos = 0, speed = 1, paused = false, scrubbing = false;
 const send = (o) => ws && ws.readyState === 1 && ws.send(JSON.stringify(o));
 
-// ---------------- WebSocket ----------------
+function setStatus(kind, text) {               // kind: wait | live | sd | pause | off
+  const chip = $("st-chip");
+  chip.innerHTML = (kind === "wait" ? '<span class="spin"></span>' : kind === "off" ? svg("off")
+    : `<span class="dot ${kind === "live" ? "live" : kind === "sd" ? "ok" : "wait"}"></span>`) + `<span>${text}</span>`;
+  $("head-dot").className = "dot " + (kind === "live" ? "live" : kind === "sd" ? "ok" : kind === "off" ? "" : "wait");
+  $("head-tx").textContent = kind === "live" ? "Jonli efir" : kind === "sd" ? "SD-kartadan ko'rilmoqda"
+    : kind === "pause" ? "Pauza" : kind === "off" ? "Aloqa uzildi — qayta ulanmoqda" : "Ulanmoqda…";
+}
+function showLoader(text, sub) {
+  loader.innerHTML = `<div class="spin"></div><div>${text}${sub ? `<small>${sub}</small>` : ""}</div>`;
+  loader.classList.remove("hidden");
+}
+function hideLoader() { loader.classList.add("hidden"); }
+
+// ============================================================== video o'lchami va ikki linza
+let srcW = 0, srcH = 0, lens = "both", layout = null;      // layout: "v" (ustma-ust) | "h" (yonma-yon) | null
+function onFrameSize(w, h) {
+  if (w === srcW && h === srcH) return;
+  srcW = w; srcH = h;
+  const r = h / w;
+  layout = (r >= 0.95 && r <= 1.3) ? "v" : (w / h >= 3.2 && w / h <= 4.2) ? "h" : null;
+  $("lens").classList.toggle("hidden", !layout);
+  if (!layout && lens !== "both") { lens = "both"; segSet($("lens"), "both"); }
+  applyLens();
+}
+function applyLens() {
+  if (!srcW) return;
+  let w = srcW, h = srcH;
+  if (lens !== "both" && layout === "v") h = srcH / 2;
+  if (lens !== "both" && layout === "h") w = srcW / 2;
+  if (!$("stage").classList.contains("full") && !document.fullscreenElement) $("stage").style.aspectRatio = `${w} / ${h}`;
+  // MJPEG (img) uchun CSS bilan kesamiz; canvas'da chizishda kesiladi
+  img.style.objectFit = lens === "both" ? "contain" : "cover";
+  img.style.objectPosition = lens === "a" ? (layout === "v" ? "50% 0" : "0 50%") : lens === "b" ? (layout === "v" ? "50% 100%" : "100% 50%") : "50% 50%";
+  resetZoom();
+}
+segInit($("lens"), (v) => { lens = v; applyLens(); });
+
+// ============================================================== H.264 (WebCodecs) + silliqlash buferi
+// Server: [0x03][kalit?][ts u32 LE, ms][Annex-B]. Kadrlar kamera vaqti bo'yicha bir tekis chiqariladi:
+// 4G/relay to'p-to'p yuborsa ham video silliq bo'lsin (adaptiv kechikish 150–1500 ms).
+let vdec = null, vconf = false, vfail = false, vkeys = 0, vrendered = false, vwatch = null;
+let h264ok = typeof window.VideoDecoder === "function" && typeof window.EncodedVideoChunk === "function";
+const JB_MIN = 150, JB_MAX = 1500;
+const jb = { q: [], off: null, delay: 300, lastLate: -1e9, lastTs: null };
+const vstat = { drawn: 0, late: 0 };
+function showCanvas(on) { cv.classList.toggle("hidden", !on); img.classList.toggle("hidden", on); }
+
+function h264Fallback(why) {
+  if (vfail) return; vfail = true; h264ok = false;
+  console.warn("WebCodecs o'chirildi:", why);
+  try { if (vdec && vdec.state !== "closed") vdec.close(); } catch (e) {}
+  vdec = null; vconf = false; jb.q = []; jb.off = null;
+  $("hd-chip").classList.add("hidden"); showCanvas(false);
+  send({ t: "vmode", codec: "mjpeg" });
+}
+function spsCodec(u8) {
+  for (let i = 0; i + 6 < u8.length; i++)
+    if (u8[i] === 0 && u8[i + 1] === 0 && u8[i + 2] === 1 && (u8[i + 3] & 0x1f) === 7)
+      return "avc1." + [u8[i + 4], u8[i + 5], u8[i + 6]].map(x => x.toString(16).padStart(2, "0")).join("");
+  return null;
+}
+function drawFrame(frame) {
+  const fw = frame.displayWidth, fh = frame.displayHeight;
+  onFrameSize(fw, fh);
+  let sx = 0, sy = 0, sw = fw, sh = fh;
+  if (lens !== "both" && layout === "v") { sh = fh / 2; sy = lens === "b" ? fh / 2 : 0; }
+  if (lens !== "both" && layout === "h") { sw = fw / 2; sx = lens === "b" ? fw / 2 : 0; }
+  if (cv.width !== sw || cv.height !== sh) { cv.width = sw; cv.height = sh; }
+  cctx.drawImage(frame, sx, sy, sw, sh, 0, 0, sw, sh);
+}
+function makeDecoder() {
+  return new VideoDecoder({
+    output: (frame) => {
+      try {
+        if (vdec && vdec.decodeQueueSize > 0) return;           // to'p-to'p dekodda faqat oxirgisini chizamiz
+        drawFrame(frame); vstat.drawn++;
+        vrendered = true;
+        if (!playing) { $("hd-chip").classList.remove("hidden"); showCanvas(true); hideLoader(); if (!online) { online = true; setStatus("live", "Jonli"); } }
+      } finally { frame.close(); }
+    },
+    error: (e) => h264Fallback("decoder: " + (e && e.message))
+  });
+}
+function configure(keyData) {
+  const codec = spsCodec(keyData);
+  if (!codec) return false;
+  try {
+    if (!vdec) vdec = makeDecoder();
+    vdec.configure({ codec, optimizeForLatency: true });
+    vconf = true; return true;
+  } catch (e) { h264Fallback("configure: " + e.message); return false; }
+}
+function feed(c) {
+  try { vdec.decode(new EncodedVideoChunk({ type: c.key ? "key" : "delta", timestamp: c.ts * 1000, data: c.data })); }
+  catch (e) { h264Fallback("decode: " + e.message); }
+}
+function onH264(u8) {
+  if (vfail || playing) return;
+  const key = u8[1] === 1;
+  const ts = (u8[2] | (u8[3] << 8) | (u8[4] << 16)) + u8[5] * 16777216;
+  const data = u8.subarray(6);
+  if (!vconf) {
+    if (!key) return;
+    if (!configure(data)) { if (++vkeys > 5) h264Fallback("SPS yo'q"); return; }
+  }
+  if (!vwatch) vwatch = setTimeout(() => { if (!vrendered && !playing) h264Fallback("kadr chiqmadi"); }, 12000);
+  const now = performance.now();
+  if (jb.lastTs !== null && (ts < jb.lastTs - 1000 || ts > jb.lastTs + 5000)) {   // vaqt uzilishi (qayta ulanish)
+    while (jb.q.length) feed(jb.q.shift()); jb.off = null;
+  }
+  jb.lastTs = ts;
+  if (jb.off === null) jb.off = now - ts + jb.delay;
+  const late = now - (ts + jb.off);
+  if (late > 40) {                         // kechikkan kadr — buferni kattalashtiramiz (keyin asta qisqaradi)
+    const add = Math.min(late, 250);
+    jb.delay = Math.min(JB_MAX, jb.delay + add); jb.off += add; jb.lastLate = now; vstat.late++;
+  }
+  jb.q.push({ key, ts, data });
+  if (jb.q.length > 2 && ts - jb.q[0].ts > 4000) {          // juda orqada qoldik (ekran yopiq edi): oxirgi kalitga sakraymiz
+    let k = -1; for (let i = jb.q.length - 1; i >= 0; i--) if (jb.q[i].key) { k = i; break; }
+    if (k > 0) { jb.q.splice(0, k); jb.off = now - jb.q[0].ts + jb.delay; }
+  }
+}
+(function pump() {
+  requestAnimationFrame(pump);
+  if (!vconf || !jb.q.length) return;
+  const now = performance.now();
+  if (now - jb.lastLate > 4000 && jb.delay > JB_MIN) { jb.delay -= 0.5; jb.off -= 0.5; }   // barqaror — kechikishni kamaytirish
+  while (jb.q.length && jb.q[0].ts + jb.off <= now) feed(jb.q.shift());
+})();
+
+// ============================================================== WebSocket
 function connect() {
-  if (!initData) { overlay.innerHTML = "Bu sahifani Telegram bot ichidan oching."; return; }
+  if (!initData) { showLoader("Bu sahifani Telegram bot ichidan oching"); setStatus("off", "Telegram kerak"); return; }
   ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
   ws.binaryType = "arraybuffer";
-  ws.onopen = () => { ws.send(initData); retry = 1000;
+  ws.onopen = () => {
+    ws.send(initData); retry = 1000;
     if (h264ok && !vfail) send({ t: "vmode", codec: "h264" });
-    if (playing) send({ t: "play", rec: playing, at: playPos, speed }); };
+    if (soundOn) send({ t: "audio", on: true });
+    if (playing) send({ t: "play", rec: playing, at: playPos, speed });
+  };
   ws.onmessage = (ev) => {
     if (typeof ev.data === "string") return onJson(JSON.parse(ev.data));
     const u8 = new Uint8Array(ev.data);
-    if (u8[0] === 1) {
-      showCanvas(false);
-      const url = URL.createObjectURL(new Blob([u8.subarray(1)], { type: "image/jpeg" }));
-      img.onload = () => { if (lastUrl) URL.revokeObjectURL(lastUrl); lastUrl = url;
-        if (img.naturalWidth && img.naturalHeight)            // oyna kadr o'lchamiga moslashadi (2 linza to'liq)
-          $("video").style.aspectRatio = img.naturalWidth + " / " + img.naturalHeight; };
-      img.src = url;
-      overlay.classList.add("hidden");
-      if (!playing) badge("live", "JONLI");
-    } else if (u8[0] === 2) playPcm(ev.data);
-    else if (u8[0] === 3) onH264(u8);
+    if (u8[0] === 3) onH264(u8);
+    else if (u8[0] === 2) playPcm(ev.data);
+    else if (u8[0] === 1) onJpeg(u8);
   };
   ws.onclose = (ev) => {
-    badge("", "UZILDI");
+    online = false;
     if (ev.code === 4403) return;
+    setStatus("off", "Uzildi");
+    jb.q = []; jb.off = null; jb.lastTs = null;
     setTimeout(connect, retry); retry = Math.min(retry * 2, 15000);
   };
 }
-
+function onJpeg(u8) {
+  if (!playing && vrendered && !vfail) return;          // jonli H.264 ishlayapti — eski JPEG kerak emas
+  showCanvas(false);
+  const url = URL.createObjectURL(new Blob([u8.subarray(1)], { type: "image/jpeg" }));
+  img.onload = () => { if (lastUrl) URL.revokeObjectURL(lastUrl); lastUrl = url; onFrameSize(img.naturalWidth, img.naturalHeight); };
+  img.src = url; vstat.drawn++;
+  hideLoader();
+  if (!playing && !online) { online = true; setStatus("live", "Jonli"); }
+}
 function onJson(m) {
-  if (m.type === "error") { toast("❌ " + m.error); if (m.error.includes("ruxsat")) { overlay.textContent = "⛔ Ruxsat yo'q"; overlay.classList.remove("hidden"); } }
-  else if (m.type === "ok") toast("✅ " + m.msg);
-  else if (m.type === "status") showStatus(m);
-  else if (m.type === "play_pos") { playPos = m.pos;
-    if (!scrubbing) updateScrub(m.pos);
-    badge("play", "SD " + hms(m.pos) + (speed > 1 ? ` · ${speed}×` : "")); moveCursor(m.pos); }
-  else if (m.type === "play_end" && playing && m.rec === playing.id) {
-    if (m.reason === "end") { const i = recs.findIndex(r => r.id === playing.id);
-      if (i >= 0 && i + 1 < recs.length) { play(recs[i + 1], recs[i + 1].start); return; } toast("Yozuv tugadi"); }
-    else if (m.reason !== "stopped") toast("❌ " + m.reason);
+  if (m.type === "error") {
+    if ((m.error || "").includes("ruxsat")) {
+      loader.innerHTML = `<div style="color:#fff">${svg("lock")}</div><div>Ruxsat yo'q<small>Botda adminlik so'rang</small></div>`;
+      loader.classList.remove("hidden"); setStatus("off", "Ruxsat yo'q");
+    } else toast(m.error, "err");
   }
-  else if (m.type === "talk") $("talk").classList.toggle("held", m.on);
+  else if (m.type === "ok") toast(m.msg, "ok");
+  else if (m.type === "status") { if (m.view === "live" && !m.connected && !playing) { online = false; setStatus("wait", "Ulanmoqda"); } }
+  else if (m.type === "play_pos") {
+    playPos = m.pos; hideLoader();
+    if (!scrubbing) updateScrub(m.pos);
+    if (!paused) setStatus("sd", "Yozuv · " + hms(m.pos) + (speed > 1 ? ` · ${speed}×` : ""));
+    moveCursor(m.pos);
+  }
+  else if (m.type === "play_end" && playing && m.rec === playing.id) {
+    if (m.reason === "end") {
+      const i = recs.findIndex(r => r.id === playing.id);
+      if (i >= 0 && i + 1 < recs.length) { play(recs[i + 1], recs[i + 1].start); return; }
+      toast("Yozuv tugadi");
+    } else if (m.reason !== "stopped") toast(m.reason, "err");
+  }
+  else if (m.type === "talk") setTalk(m.on);
 }
+setInterval(() => {                                  // sifat ko'rsatkichlari server logiga (diagnostika)
+  if (!ws || ws.readyState !== 1) return;
+  send({ t: "stats", mode: vrendered && !vfail ? "h264" : "mjpeg", fps: +(vstat.drawn / 5).toFixed(1),
+         buf: Math.round(jb.delay), late: vstat.late, err: vfail ? 1 : 0 });
+  vstat.drawn = 0; vstat.late = 0;
+}, 5000);
 
-function showStatus(s) {
-  if (s.view === "live" && !s.connected && !paused) badge("", "ULANMOQDA");
-}
-
-// ---------------- Ovoz (tinglash) ----------------
+// ============================================================== ovoz (tinglash)
 let actx = null, nextT = 0, soundOn = false;
 function playPcm(buf) {
   if (!actx || !soundOn) return;
   const s16 = new Int16Array(buf.slice(1));
+  if (!s16.length) return;
   const b = actx.createBuffer(1, s16.length, 8000), ch = b.getChannelData(0);
   for (let i = 0; i < s16.length; i++) ch[i] = s16[i] / 32768;
   const src = actx.createBufferSource(); src.buffer = b; src.connect(actx.destination);
+  const lead = Math.max(0.15, (vrendered && !vfail && !playing ? jb.delay : 150) / 1000);   // video bilan bir xil kechikish
   const now = actx.currentTime;
-  if (nextT < now + 0.05 || nextT > now + 1.0) nextT = now + 0.15;
+  if (nextT < now + 0.05 || nextT > now + lead + 1.0) nextT = now + lead;
   src.start(nextT); nextT += b.duration;
 }
 $("sound").onclick = async () => {
-  soundOn = !soundOn;
+  soundOn = !soundOn; haptic();
   if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)();
   if (actx.state === "suspended") await actx.resume();
-  $("sound").textContent = soundOn ? "🔊" : "🔇";
+  setIcon($("sound").querySelector("svg"), soundOn ? "vol" : "volX");
   send({ t: "audio", on: soundOn });
-  toast(soundOn ? "🔊 Kamera ovozi yoqildi" : "🔇 Ovoz o'chirildi");
+  toast(soundOn ? "Kamera ovozi yoqildi" : "Ovoz o'chirildi");
 };
 
-// ---------------- Gaplashish (mikrofon) ----------------
+// ============================================================== gaplashish (mikrofon)
 let mic = null, micCtx = null, proc = null, talking = false;
+function setTalk(on) {
+  $("talk").classList.toggle("held", on);
+  $("talk-tx").textContent = on ? "Gapiryapsiz…" : "Gapirish";
+  $("talk-sub").textContent = on ? "Qo'yib yuboring — tugaydi" : "Bosib turing";
+}
 async function talkStart(e) {
-  e.preventDefault(); if (talking) return; talking = true; haptic();
-  $("talk").classList.add("held");
+  e.preventDefault(); if (talking) return; talking = true; haptic("medium"); setTalk(true);
   try {
     if (!mic) mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
     micCtx = micCtx || new (window.AudioContext || window.webkitAudioContext)();
     if (micCtx.state === "suspended") await micCtx.resume();
+    if (!talking) return;
     send({ t: "talk", on: true });
     const src = micCtx.createMediaStreamSource(mic);
     proc = micCtx.createScriptProcessor(2048, 1, 1);
@@ -358,7 +698,7 @@ async function talkStart(e) {
       if (!talking || !ws || ws.readyState !== 1) return;
       const inp = ev.inputBuffer.getChannelData(0);
       const n = Math.floor(inp.length / ratio), out = new Int16Array(n);
-      for (let k = 0; k < n; k++) {                       // o'rtacha qiymat bilan 8 kHz ga tushirish
+      for (let k = 0; k < n; k++) {
         const a = Math.floor(k * ratio), z = Math.max(a + 1, Math.floor((k + 1) * ratio));
         let sum = 0; for (let i = a; i < z; i++) sum += inp[i];
         out[k] = Math.max(-32768, Math.min(32767, Math.round(sum / (z - a) * 32767)));
@@ -366,11 +706,10 @@ async function talkStart(e) {
       ws.send(out.buffer);
     };
     src.connect(proc); proc.connect(micCtx.destination);
-  } catch (err) { toast("🎤 Mikrofonga ruxsat berilmadi"); talkStop(); }
+  } catch (err) { toast("Mikrofonga ruxsat berilmadi", "err"); talkStop(); }
 }
 function talkStop() {
-  if (!talking) return; talking = false;
-  $("talk").classList.remove("held");
+  if (!talking) return; talking = false; setTalk(false);
   if (proc) { proc.disconnect(); proc.onaudioprocess = null; proc = null; }
   send({ t: "talk", on: false });
 }
@@ -379,75 +718,92 @@ talkBtn.addEventListener("pointerdown", talkStart);
 ["pointerup", "pointercancel", "pointerleave"].forEach(ev => talkBtn.addEventListener(ev, talkStop));
 talkBtn.addEventListener("contextmenu", e => e.preventDefault());
 
-// ---------------- PTZ va chiroq ----------------
-document.querySelectorAll(".pad button").forEach(b => {
-  const go = (e) => { e.preventDefault(); b.classList.add("held"); haptic(); send({ t: "ptz", dir: b.dataset.dir }); };
+// ============================================================== PTZ va chiroq
+document.querySelectorAll(".dpad .d").forEach(b => {
+  const go = (e) => { e.preventDefault(); b.setPointerCapture && b.setPointerCapture(e.pointerId);
+    b.classList.add("held"); haptic(); send({ t: "ptz", dir: b.dataset.dir }); };
   const stop = () => { if (!b.classList.contains("held")) return; b.classList.remove("held"); send({ t: "ptz", dir: null }); };
   b.addEventListener("pointerdown", go);
-  ["pointerup", "pointercancel", "pointerleave"].forEach(ev => b.addEventListener(ev, stop));
+  ["pointerup", "pointercancel", "lostpointercapture"].forEach(ev => b.addEventListener(ev, stop));
   b.addEventListener("contextmenu", e => e.preventDefault());
 });
-document.querySelectorAll("#light button").forEach(b => b.onclick = () => {
-  document.querySelectorAll("#light button").forEach(x => x.classList.toggle("on", x === b));
-  send({ t: "light", mode: b.dataset.mode }); haptic();
-});
+segInit($("light"), (v) => send({ t: "light", mode: v }));
 
-// ---------------- REST ----------------
+// ============================================================== REST
 async function api(path, body) {
-  const r = await fetch(path, { method: body ? "POST" : "GET", headers: { "X-Init-Data": initData,
-    "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
-  return r.json().catch(() => ({ ok: false, error: "server javob bermadi" }));
+  try {
+    const r = await fetch(path, { method: body ? "POST" : "GET", headers: { "X-Init-Data": initData, "Content-Type": "application/json" },
+      body: body ? JSON.stringify(body) : undefined });
+    return await r.json();
+  } catch (e) { return { ok: false, error: "server javob bermadi" }; }
 }
-$("snap").onclick = async (e) => { e.target.disabled = true; toast("📸 Olinmoqda…");
-  const r = await api("/api/snapshot", {}); toast(r.ok ? "📸 Rasm chatga yuborildi" : "❌ " + (r.error || "xato"));
-  e.target.disabled = false; };
-$("clip").onclick = async (e) => { e.target.disabled = true;
-  const r = await api("/api/clip", { seconds: 30 }); toast(r.ok ? `🎥 ${r.seconds} s video yozilmoqda, chatga keladi` : "❌ xato");
-  setTimeout(() => (e.target.disabled = false), 5000); };
+$("snap").onclick = async (e) => {
+  const b = e.currentTarget; b.disabled = true; haptic(); toast("Rasm olinmoqda…");
+  const r = await api("/api/snapshot", {});
+  toast(r.ok ? "Rasm chatga yuborildi" : (r.error || "Xato"), r.ok ? "ok" : "err"); b.disabled = false;
+};
+$("clip").onclick = async (e) => {
+  const b = e.currentTarget; b.disabled = true; haptic();
+  const r = await api("/api/clip", { seconds: 30 });
+  toast(r.ok ? `${r.seconds} soniyalik video yozilmoqda — chatga keladi` : (r.error || "Xato"), r.ok ? "ok" : "err");
+  setTimeout(() => (b.disabled = false), 5000);
+};
 
-// ---------------- Tablar ----------------
+// ============================================================== tablar
 function setView(v) {
-  view = v;
-  $("tab-live").classList.toggle("on", v === "live"); $("tab-sd").classList.toggle("on", v === "sd");
+  view = v; segSet($("tabs"), v);
   $("pane-live").classList.toggle("hidden", v !== "live"); $("pane-sd").classList.toggle("hidden", v !== "sd");
   if (v === "sd" && !recs.length) loadDay();
 }
-$("tab-live").onclick = () => { setView("live"); if (playing) backToLive(); };
-$("tab-sd").onclick = () => setView("sd");
+segInit($("tabs"), (v) => { setView(v); if (v === "live" && playing) backToLive(); });
 
-// ---------------- SD-karta ----------------
+// ============================================================== SD-karta: sana va vaqt chizig'i
+const OY = ["yanvar", "fevral", "mart", "aprel", "may", "iyun", "iyul", "avgust", "sentabr", "oktabr", "noyabr", "dekabr"];
 const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`; };
 $("date").value = todayStr();
-function shiftDay(n) { const d = new Date($("date").value + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() + n);
-  $("date").value = d.toISOString().slice(0, 10); loadDay(); }
-$("prev").onclick = () => shiftDay(-1); $("next").onclick = () => shiftDay(1); $("date").onchange = loadDay;
+function dayLabel() {
+  const v = $("date").value, d = new Date(v + "T00:00:00Z");
+  const diff = Math.round((Date.parse(todayStr() + "T00:00:00Z") - d.getTime()) / 86400000);
+  const base = `${d.getUTCDate()}-${OY[d.getUTCMonth()]}`;
+  $("day-tx").innerHTML = diff === 0 ? `${base} <small>· Bugun</small>` : diff === 1 ? `${base} <small>· Kecha</small>` : base;
+  $("next").disabled = diff <= 0;
+}
+function shiftDay(n) {
+  const d = new Date($("date").value + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() + n);
+  const s = d.toISOString().slice(0, 10); if (s > todayStr()) return;
+  $("date").value = s; haptic(); loadDay();
+}
+$("prev").onclick = () => shiftDay(-1); $("next").onclick = () => shiftDay(1);
+$("date").onchange = () => loadDay(); $("reload").onclick = () => loadDay();
 const dayStart = () => Date.parse($("date").value + "T00:00:00Z") / 1000;
 
 async function loadDay() {
-  $("list").innerHTML = '<div class="muted">Kameradan so\'ralmoqda… (4G orqali 5–30 s)</div>';
+  dayLabel();
   $("count").textContent = "";
+  $("list").innerHTML = Array(4).fill('<div class="sk"><i></i><em></em></div>').join("");
   renderTimeline([]);
   const r = await api("/api/recordings?date=" + $("date").value);
-  if (!r.ok) { $("list").innerHTML = `<div class="muted">❌ ${r.error || "xato"}</div>`; return; }
+  if (!r.ok) { $("list").innerHTML = emptyView("err", "Yozuvlar olinmadi", r.error || "Keyinroq urinib ko'ring"); return; }
   recs = r.items; renderTimeline(recs); renderList();
 }
+function emptyView(icon, title, text) {
+  return `<div class="empty"><div class="ic">${svg(icon)}</div><b>${title}</b>${text}</div>`;
+}
 function renderTimeline(items) {
-  const tl = $("timeline"), base = dayStart();
-  tl.querySelectorAll(".s,.hr").forEach(e => e.remove());
+  const tl = $("tl"), base = dayStart();
+  tl.querySelectorAll(".s").forEach(e => e.remove());
   for (const r of items) {
     const d = document.createElement("div"); d.className = "s t" + (r.type in TYPE ? r.type : 1);
-    d.style.left = ((r.start - base) / 864) + "%"; d.style.width = Math.max(0.2, (r.end - r.start) / 864) + "%";
+    d.style.left = ((r.start - base) / 864) + "%"; d.style.width = Math.max(0.25, (r.end - r.start) / 864) + "%";
     tl.appendChild(d);
   }
-  for (const h of [0, 6, 12, 18, 24]) { const t = document.createElement("div"); t.className = "hr";
-    t.style.left = (h / 24 * 100) + "%"; t.textContent = pad2(h) + ":00";
-    if (h === 0) t.style.transform = "translateX(2px)"; if (h === 24) t.style.transform = "translateX(calc(-100% - 2px))";
-    tl.appendChild(t); }
 }
-function moveCursor(pos) { const c = $("cur"), base = dayStart();
+function moveCursor(pos) {
+  const c = $("cur"), base = dayStart();
   if (pos < base || pos > base + 86400) { c.style.display = "none"; return; }
-  c.style.display = "block"; c.style.left = ((pos - base) / 864) + "%"; }
-$("timeline").onclick = (e) => {
+  c.style.display = "block"; c.style.left = ((pos - base) / 864) + "%";
+}
+$("tl").onclick = (e) => {
   if (!recs.length) return;
   const rect = e.currentTarget.getBoundingClientRect();
   const t = dayStart() + Math.round((e.clientX - rect.left) / rect.width * 86400);
@@ -456,89 +812,180 @@ $("timeline").onclick = (e) => {
   play(best, Math.max(best.start, Math.min(t, best.end - 1)));
 };
 function renderList() {
-  $("count").textContent = recs.length ? recs.length + " ta" : "";
-  if (!recs.length) { $("list").innerHTML = '<div class="muted">Bu kunda yozuv yo\'q</div>'; return; }
+  $("count").textContent = recs.length ? recs.length : "";
+  if (!recs.length) { $("list").innerHTML = emptyView("film", "Bu kunda yozuv yo'q", "Boshqa kunni tanlab ko'ring"); return; }
   $("list").innerHTML = "";
   for (const r of recs) {
+    const t = r.type in TYPE ? r.type : 1, dur = r.end - r.start;
     const el = document.createElement("div"); el.className = "item"; el.dataset.id = r.id;
-    const dur = r.end - r.start;
-    el.innerHTML = `<span class="k t${r.type}" style="background:var(--c${r.type in TYPE ? r.type : 1})"></span>
-      <div><b>${hms(r.start)}</b> – ${hms(r.end)}<br><small>${TYPE[r.type] || "Yozuv"} · ${Math.floor(dur / 60)} daq ${dur % 60} s</small></div>
-      <button class="sec">▶</button><button class="sec">⬇</button>`;
-    const [pb, db] = el.querySelectorAll("button");
-    pb.onclick = () => play(r, r.start);
-    db.onclick = () => download(r, r.start, Math.min(dur, 300));
+    el.innerHTML = `<div class="ic k${t}">${svg(TICON[t])}</div>
+      <div class="tx"><b class="num">${hms(r.start)} – ${hms(r.end)}</b><small>${TYPE[t]} · ${durWords(dur)}</small></div>
+      <button class="iconbtn" aria-label="Yuklab olish">${svg("dl")}</button>`;
+    el.onclick = () => play(r, r.start);
+    el.querySelector("button").onclick = (e) => { e.stopPropagation(); openSheet(r, r.start); };
     $("list").appendChild(el);
   }
+  markPlaying();
 }
+function markPlaying() {
+  document.querySelectorAll(".item").forEach(e => {
+    const on = playing && +e.dataset.id === playing.id;
+    e.classList.toggle("playing", !!on);
+    const b = e.querySelector(".tx b"); const p = b.querySelector(".pill");
+    if (on && !p) b.insertAdjacentHTML("beforeend", '<span class="pill">Ijroda</span>'); else if (!on && p) p.remove();
+  });
+}
+
+// ============================================================== SD pleer (YouTube uslubi)
 function play(r, at) {
   playing = r; playPos = at; paused = false; haptic();
   $("player").classList.remove("hidden");
-  $("pp").textContent = "⏸"; $("pp").title = "Pauza";
+  setIcon($("pp").querySelector("svg"), "pause"); $("pp").setAttribute("aria-label", "Pauza");
   $("p-dur").textContent = fmtDur(r.end - r.start);
-  updateScrub(at);
-  document.querySelectorAll(".item").forEach(e => e.classList.toggle("playing", +e.dataset.id === r.id));
-  overlay.innerHTML = "SD-kartadan yuklanmoqda…"; overlay.classList.remove("hidden");
-  badge("play", "SD " + hms(at));
+  updateScrub(at); markPlaying();
+  showCanvas(false); jb.q = []; jb.off = null; $("hd-chip").classList.add("hidden");
+  showLoader("SD-kartadan yuklanmoqda", "4G orqali bir necha soniya");
+  setStatus("sd", "Yozuv · " + hms(at));
   send({ t: "play", rec: r, at, speed });
 }
-
-// scrubber (joriy yozuv ichida erkin surish)
 function updateScrub(pos) {
   if (!playing) return;
   const dur = Math.max(1, playing.end - playing.start);
   const pct = Math.max(0, Math.min(1, (pos - playing.start) / dur)) * 100;
-  $("p-fill").style.width = pct + "%"; $("p-knob").style.left = pct + "%";
-  $("p-cur").textContent = fmtDur(pos - playing.start);
-}
-function scrubPosFromX(clientX) {
-  const rect = $("scrub").getBoundingClientRect();
-  const f = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
-  return Math.round(playing.start + f * (playing.end - playing.start));
+  $("p-fill").style.width = pct + "%"; $("p-knob").style.left = pct + "%"; $("p-tip").style.left = pct + "%";
+  $("p-cur").textContent = fmtDur(pos - playing.start); $("p-tip").textContent = hms(pos);
 }
 (function () {
   const sc = $("scrub"); let pos = 0;
-  const move = (x) => { pos = scrubPosFromX(x); updateScrub(pos); };
-  sc.addEventListener("pointerdown", (e) => { if (!playing) return; scrubbing = true;
-    sc.setPointerCapture(e.pointerId); move(e.clientX); });
-  sc.addEventListener("pointermove", (e) => { if (scrubbing) move(e.clientX); });
-  const end = () => { if (!scrubbing) return; scrubbing = false; haptic();
+  const posAt = (x) => { const r = sc.getBoundingClientRect(), f = Math.max(0, Math.min(1, (x - r.left) / r.width));
+    return Math.round(playing.start + f * (playing.end - playing.start)); };
+  sc.addEventListener("pointerdown", (e) => { if (!playing) return; scrubbing = true; sc.classList.add("drag");
+    sc.setPointerCapture(e.pointerId); pos = posAt(e.clientX); updateScrub(pos); });
+  sc.addEventListener("pointermove", (e) => { if (scrubbing) { pos = posAt(e.clientX); updateScrub(pos); } });
+  const end = () => { if (!scrubbing) return; scrubbing = false; sc.classList.remove("drag");
     play(playing, Math.max(playing.start, Math.min(pos, playing.end - 1))); };
   sc.addEventListener("pointerup", end);
-  sc.addEventListener("pointercancel", () => { scrubbing = false; });
+  sc.addEventListener("pointercancel", () => { scrubbing = false; sc.classList.remove("drag"); });
 })();
 $("pp").onclick = () => {
   if (!playing) return; haptic();
-  if (paused) { paused = false; $("pp").textContent = "⏸"; $("pp").title = "Pauza";
-    overlay.innerHTML = "Davom etmoqda…"; overlay.classList.remove("hidden");
-    send({ t: "play", rec: playing, at: playPos, speed }); }
-  else { paused = true; $("pp").textContent = "▶"; $("pp").title = "Davom etish";
-    badge("play", "SD ⏸ " + hms(playPos)); send({ t: "pause" }); }
+  if (paused) { play(playing, playPos); return; }
+  paused = true; setIcon($("pp").querySelector("svg"), "play"); $("pp").setAttribute("aria-label", "Davom etish");
+  setStatus("pause", "Pauza · " + hms(playPos)); send({ t: "pause" });
 };
-function backToLive() { playing = null; paused = false; $("player").classList.add("hidden"); $("cur").style.display = "none";
-  document.querySelectorAll(".item").forEach(e => e.classList.remove("playing"));
-  overlay.innerHTML = "Jonli videoga qaytilmoqda…"; overlay.classList.remove("hidden"); send({ t: "live" }); }
-$("back-live").onclick = () => { backToLive(); setView("live"); };
-document.querySelectorAll("#speeds button").forEach(b => b.onclick = () => {
-  speed = +b.dataset.s; document.querySelectorAll("#speeds button").forEach(x => x.classList.toggle("on", x === b));
-  send({ t: "speed", speed });
-});
-function seek(d) { if (!playing) return; const at = Math.max(playing.start, Math.min(playing.end - 1, playPos + d)); play(playing, at); }
+function seek(d) { if (!playing) return; play(playing, Math.max(playing.start, Math.min(playing.end - 1, playPos + d))); }
 $("back10").onclick = () => seek(-10); $("fwd10").onclick = () => seek(10);
-document.querySelectorAll("#dl button").forEach(b => b.onclick = () => playing && download(playing, playPos, +b.dataset.sec));
-async function download(r, at, sec) {
-  const left = r.end - at; sec = Math.max(5, Math.min(sec, left));
-  const res = await api("/api/sd_clip", { rec: r, at, seconds: sec });
-  toast(res.ok ? `⬇ ${hms(at)} dan ${res.seconds} s — chatga keladi` : "❌ " + (res.error || "xato"));
+segInit($("speeds"), (v) => { speed = +v; send({ t: "speed", speed }); });
+function backToLive() {
+  playing = null; paused = false; online = false; $("player").classList.add("hidden"); $("cur").style.display = "none";
+  markPlaying(); showLoader("Jonli efirga qaytilmoqda"); setStatus("wait", "Ulanmoqda");
+  jb.q = []; jb.off = null; jb.lastTs = null; vrendered = vrendered && !vfail;
+  send({ t: "live" });
 }
+$("back-live").onclick = () => { backToLive(); setView("live"); };
 
-// ---------------- To'liq ekran ----------------
-$("fs").onclick = () => {
-  const v = $("video");
-  if (document.fullscreenElement) document.exitFullscreen();
-  else if (v.requestFullscreen) v.requestFullscreen().catch(() => tg && tg.requestFullscreen && tg.requestFullscreen());
-  else if (tg && tg.requestFullscreen) tg.requestFullscreen();
-};
+// ============================================================== yuklab olish varag'i
+let sheetFor = null;
+function openSheet(r, at) {
+  sheetFor = { r, at }; haptic();
+  $("sheet-sub").textContent = `${hms(at)} dan boshlab · Telegram chatga MP4 bo'lib keladi`;
+  $("scrim").classList.add("show"); $("sheet").classList.add("show");
+  tg && tg.BackButton && tg.BackButton.show();
+}
+function closeSheet() {
+  $("scrim").classList.remove("show"); $("sheet").classList.remove("show"); sheetFor = null;
+  if (tg && tg.BackButton && !$("stage").classList.contains("full")) tg.BackButton.hide();
+}
+$("scrim").onclick = closeSheet;
+$("dl-open").onclick = () => playing && openSheet(playing, playPos);
+document.querySelectorAll("#dl .opt").forEach(b => b.onclick = async () => {
+  if (!sheetFor) return;
+  const { r, at } = sheetFor, sec = Math.max(5, Math.min(+b.dataset.sec, r.end - at));
+  closeSheet();
+  const res = await api("/api/sd_clip", { rec: r, at, seconds: sec });
+  toast(res.ok ? `${hms(at)} dan ${durWords(res.seconds)} — chatga keladi` : (res.error || "Xato"), res.ok ? "ok" : "err");
+});
+
+// ============================================================== to'liq ekran
+function isFull() { return !!document.fullscreenElement || $("stage").classList.contains("full"); }
+function setFsIcon() { setIcon($("fs").querySelector("svg"), isFull() ? "min" : "max"); }
+async function enterFull() {
+  const st = $("stage");
+  try { await st.requestFullscreen({ navigationUI: "hide" }); }
+  catch (e) { st.classList.add("full"); st.style.aspectRatio = ""; tg && tg.BackButton && tg.BackButton.show(); }
+  try { screen.orientation && screen.orientation.lock && await screen.orientation.lock("landscape"); } catch (e) {}
+  setFsIcon(); resetZoom();
+}
+async function exitFull() {
+  try { if (document.fullscreenElement) await document.exitFullscreen(); } catch (e) {}
+  $("stage").classList.remove("full");
+  try { screen.orientation && screen.orientation.unlock && screen.orientation.unlock(); } catch (e) {}
+  if (tg && tg.BackButton && !sheetFor) tg.BackButton.hide();
+  setFsIcon(); applyLens();
+}
+$("fs").onclick = () => { haptic(); isFull() ? exitFull() : enterFull(); };
+document.addEventListener("fullscreenchange", () => { setFsIcon(); if (!document.fullscreenElement) applyLens(); else resetZoom(); });
+if (tg && tg.BackButton) tg.BackButton.onClick(() => { if (sheetFor) closeSheet(); else if (isFull()) exitFull(); });
+
+// ============================================================== kattalashtirish (pinch, ikki marta bosish)
+const media = $("media"), stage = $("stage");
+let zs = 1, zx = 0, zy = 0;
+const pts = new Map(); let pinch = null, panFrom = null, lastTap = 0;
+function applyZoom() {
+  const w = stage.clientWidth, h = stage.clientHeight;
+  zs = Math.max(1, Math.min(5, zs));
+  zx = Math.min(0, Math.max(w - w * zs, zx)); zy = Math.min(0, Math.max(h - h * zs, zy));
+  if (zs === 1) { zx = 0; zy = 0; }
+  media.style.transform = `translate(${zx}px, ${zy}px) scale(${zs})`;
+  $("zoom-chip").classList.toggle("hidden", zs <= 1.01);
+  $("zoom-tx").textContent = zs.toFixed(1).replace(/\.0$/, "") + "×";
+}
+function resetZoom() { zs = 1; zx = 0; zy = 0; applyZoom(); }
+function zoomAt(px, py, ns) { const k = ns / zs; zx = px - (px - zx) * k; zy = py - (py - zy) * k; zs = ns; applyZoom(); }
+$("zoom-chip").onclick = (e) => { e.stopPropagation(); resetZoom(); };
+stage.addEventListener("pointerdown", (e) => {
+  if (e.target.closest("button")) return;
+  stage.setPointerCapture(e.pointerId);
+  const r = stage.getBoundingClientRect();
+  pts.set(e.pointerId, { x: e.clientX - r.left, y: e.clientY - r.top });
+  if (pts.size === 2) {
+    const [a, b] = [...pts.values()];
+    pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), s: zs };
+    panFrom = null;
+  } else if (pts.size === 1) {
+    const p = pts.get(e.pointerId), now = Date.now();
+    if (now - lastTap < 300) { haptic(); zs > 1 ? resetZoom() : zoomAt(p.x, p.y, 2.5); lastTap = 0; return; }
+    lastTap = now; panFrom = { x: p.x, y: p.y, zx, zy };
+  }
+});
+stage.addEventListener("pointermove", (e) => {
+  if (!pts.has(e.pointerId)) return;
+  const r = stage.getBoundingClientRect();
+  pts.set(e.pointerId, { x: e.clientX - r.left, y: e.clientY - r.top });
+  if (pts.size === 2 && pinch) {
+    const [a, b] = [...pts.values()];
+    const d = Math.hypot(a.x - b.x, a.y - b.y);
+    zoomAt((a.x + b.x) / 2, (a.y + b.y) / 2, pinch.s * d / pinch.d);
+  } else if (pts.size === 1 && panFrom && zs > 1) {
+    const p = pts.get(e.pointerId); zx = panFrom.zx + p.x - panFrom.x; zy = panFrom.zy + p.y - panFrom.y; applyZoom();
+  }
+});
+["pointerup", "pointercancel"].forEach(t => stage.addEventListener(t, (e) => {
+  pts.delete(e.pointerId); if (pts.size < 2) pinch = null;
+  if (pts.size === 1) { const p = [...pts.values()][0]; panFrom = { x: p.x, y: p.y, zx, zy }; }
+}));
+window.addEventListener("resize", () => applyZoom());
+
+// ============================================================== boshlash
+document.addEventListener("visibilitychange", () => {      // ilova orqa fonga o'tsa navbatni tozalaymiz
+  if (document.visibilityState === "visible" && jb.q.length > 1) {
+    let k = -1; for (let i = jb.q.length - 1; i >= 0; i--) if (jb.q[i].key) { k = i; break; }
+    if (k > 0) jb.q.splice(0, k);
+    jb.off = jb.q.length ? performance.now() - jb.q[0].ts + jb.delay : null;
+  }
+});
+dayLabel();
+setStatus("wait", "Ulanmoqda");
 connect();
 </script>
 </body>

@@ -146,6 +146,11 @@ class Sock:
     def __init__(self, host: str, port: int, timeout: float = 8):
         self.s = socket.create_connection((host, port), timeout=timeout)
         self.s.settimeout(timeout)
+        try:                                   # 4G dan to'p-to'p keladigan kadrlar uchun katta bufer
+            self.s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 2 << 20)
+            self.s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        except OSError:
+            pass
         self.wlock = threading.Lock()
 
     def write(self, b: bytes):

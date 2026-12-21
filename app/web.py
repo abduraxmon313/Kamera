@@ -9,9 +9,12 @@ REST (X-Init-Data sarlavhasi bilan): /api/status, /api/recordings, /api/snapshot
 """
 
 import asyncio
+import collections
 import json
 import logging
 import os
+import struct
+import time
 from datetime import date
 
 from aiohttp import WSMsgType, web
@@ -24,6 +27,9 @@ from .tg_auth import verify_init_data
 log = logging.getLogger("web")
 STATIC = os.path.join(os.path.dirname(__file__), "static")
 JPEG, PCM, VID = b"\x01", b"\x02", b"\x03"    # 0x03 = xom H.264 kadr (WebCodecs)
+VIDEO_MAX_BYTES = 8 << 20   # shundan ko'p orqada qolsa — kalit kadrdan qayta sinxronlash
+JPEG_MAX_BYTES = 3 << 20    # MJPEG/SD kadrlari: navbat shundan katta bo'lsa yangi kadr tashlanadi
+AUDIO_MAX_BYTES = 2 << 20
 
 
 def build_app(settings, hub, notifier, store=None) -> web.Application:
@@ -140,7 +146,15 @@ class ViewerConn:
     def __init__(self, ws, hub, sd: SDService):
         self.ws, self.hub, self.sd = ws, hub, sd
         self.loop = asyncio.get_running_loop()
-        self.out: asyncio.Queue = asyncio.Queue(maxsize=32)
+        # Yuborish navbati bayt hajmi bilan cheklanadi (xabar soni bilan emas): telefon internetidagi
+        # bir necha soniyalik uzilish videoni "kalit kadrdan qayta boshlash"ga majburlamasin.
+        self._q = collections.deque()
+        self._qbytes = 0
+        self._qev = asyncio.Event()
+        self._vbase = None         # H.264: shu tomoshabin uchun birinchi kamera vaqt belgisi (ms)
+        self.st = {"vsent": 0, "vbytes": 0, "resync": 0, "jdrop": 0, "adrop": 0}
+        self._st_at = time.monotonic()
+        self.cstats = {}           # brauzer yuborgan ko'rsatkichlar (fps, bufer, rejim)
         self.mode = None
         self.player = None
         self.audio_on = False
@@ -149,17 +163,19 @@ class ViewerConn:
         self.vcodec = "mjpeg"      # "mjpeg" (zaxira) yoki "h264" (WebCodecs, brauzer qo'llasa)
         self._vwait_key = True     # H.264: toza boshlash uchun kalit kadrni kutish
 
-    # thread'lardan xavfsiz yuborish
+    # thread'lardan xavfsiz yuborish -----------------------------------------------------
+    def _enqueue(self, data: bytes):
+        self._q.append(data)
+        self._qbytes += len(data)
+        self._qev.set()
+
     def _push(self, kind: bytes, data: bytes, droppable=True):
         def put():
-            if self.out.full():
-                if droppable:
-                    return
-                try:
-                    self.out.get_nowait()
-                except asyncio.QueueEmpty:
-                    pass
-            self.out.put_nowait(kind + data)
+            limit = AUDIO_MAX_BYTES if kind == PCM else JPEG_MAX_BYTES
+            if droppable and self._qbytes > limit:
+                self.st["adrop" if kind == PCM else "jdrop"] += 1
+                return
+            self._enqueue(kind + data)
         self.loop.call_soon_threadsafe(put)
 
     def _push_json(self, obj):
@@ -177,28 +193,36 @@ class ViewerConn:
             self._push(PCM, pcm)
 
     def _on_vframe(self, f):
-        """Xom H.264 kadrni WebCodecs tomoshabinga yuboradi (navbat to'lsa kalit kadrdan qayta boshlaydi)."""
-        data = VID + bytes([1 if f.is_key else 0]) + f.data
+        """Xom H.264 kadr -> WebCodecs tomoshabin: [0x03][kalit][ts u32 LE (ms)][Annex-B]."""
+        ts = int(getattr(f, "ts", 0) or 0)
         is_key = f.is_key
+        payload = f.data
+
         def put():
             if self._vwait_key and not is_key:
                 return
-            if self.out.full():
-                try:
-                    while True:
-                        self.out.get_nowait()
-                except asyncio.QueueEmpty:
-                    pass
+            if self._qbytes > VIDEO_MAX_BYTES:
+                # juda katta orqada qolish: navbatdagi videoni tashlab, kalit kadrdan davom etamiz
+                kept = collections.deque(m for m in self._q if m[:1] != VID)
+                self._q, self._qbytes = kept, sum(len(m) for m in kept)
+                self.st["resync"] += 1
                 if not is_key:
                     self._vwait_key = True
                     return
             self._vwait_key = False
-            self.out.put_nowait(data)
+            if self._vbase is None or ts < self._vbase:
+                self._vbase = ts
+            rel = (ts - self._vbase) & 0xFFFFFFFF
+            msg = VID + bytes([1 if is_key else 0]) + struct.pack("<I", rel) + payload
+            self.st["vsent"] += 1
+            self.st["vbytes"] += len(msg)
+            self._enqueue(msg)
         self.loop.call_soon_threadsafe(put)
 
     def _start_video(self):
         if self.vcodec == "h264":
             self._vwait_key = True
+            self._vbase = None
             self.hub.add_video_listener(self._on_vframe)
         else:
             self.hub.jpeg_acquire()
@@ -299,6 +323,8 @@ class ViewerConn:
                     self._start_video()
                 else:
                     self.vcodec = codec
+        elif t == "stats":
+            self.cstats = {k: m.get(k) for k in ("fps", "buf", "late", "err", "mode")}
         elif t == "play":
             await self.start_play(m)
         elif t == "pause":
@@ -323,13 +349,34 @@ class ViewerConn:
 
     async def _sender(self):
         while True:
-            data = await self.out.get()
+            while not self._q:
+                self._qev.clear()
+                await self._qev.wait()
+            data = self._q.popleft()
+            self._qbytes -= len(data)
             if self.ws.closed:
                 return
             try:
                 await self.ws.send_bytes(data)
             except (ConnectionResetError, RuntimeError):
                 return
+            self._log_stats()
+
+    def _log_stats(self):
+        now = time.monotonic()
+        dt = now - self._st_at
+        if dt < 30:
+            return
+        st, c = self.st, self.cstats
+        if st["vsent"] or c:
+            log.info("sifat: rejim=%s yuborildi=%.1f kadr/s %.0f kbit/s, navbat=%d KB, qayta_sinx=%d, "
+                     "tashlandi(jpeg/ovoz)=%d/%d | brauzer: chizildi=%s kadr/s, bufer=%s ms, "
+                     "kechikkan=%s, xato=%s",
+                     self.vcodec, st["vsent"] / dt, st["vbytes"] * 8 / dt / 1000, self._qbytes // 1024,
+                     st["resync"], st["jdrop"], st["adrop"], c.get("fps", "-"), c.get("buf", "-"),
+                     c.get("late", "-"), c.get("err", "-"))
+        self.st = {k: 0 for k in st}
+        self._st_at = now
 
     async def _status_loop(self):
         while not self.ws.closed:
