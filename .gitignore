@@ -12,3 +12,4 @@ logs/
 admins.json
 admins.json.tmp
 srv.log
+adm*.json
