@@ -44,6 +44,8 @@ class CameraHub:
         self.size = None
         self.fps_in = 0.0
         self._audio_listeners: List[Callable[[bytes], None]] = []
+        self._video_listeners: List[Callable[[VideoFrame], None]] = []   # xom H.264 (WebCodecs tomoshabinlar)
+        self._jpeg_consumers = 0            # MJPEG tomoshabinlar + kutilayotgan snapshotlar soni
         self._adec = AudioDecoder()
         self._talk_lock = threading.Lock()
         self._talk = None
@@ -127,6 +129,16 @@ class CameraHub:
                     tap(f)
                 except Exception:
                     log.exception("tap xatosi")
+            if self._video_listeners:                       # xom H.264 -> WebCodecs tomoshabinlar
+                for cb in list(self._video_listeners):
+                    try:
+                        cb(f)
+                    except Exception:
+                        log.exception("video tap xatosi")
+            if self._jpeg_consumers <= 0:                   # MJPEG kerak emas -> CPU og'ir dekod/JPEG o'tkazib yuboriladi
+                if dec._ctx is not None:
+                    dec.reset()                             # keyingi JPEG kalit kadrdan toza boshlanadi
+                continue
             imgs = dec.decode(f)
             if not imgs:
                 continue
@@ -163,6 +175,7 @@ class CameraHub:
 
     async def snapshot(self, timeout: float = 45.0) -> Optional[bytes]:
         self.acquire()
+        self.jpeg_acquire()
         try:
             deadline = time.monotonic() + timeout
             seq = -1
@@ -172,6 +185,7 @@ class CameraHub:
                     return jpg
             return None
         finally:
+            self.jpeg_release()
             self.release()
 
     async def record_clip(self, seconds: int) -> Optional[str]:
@@ -206,6 +220,20 @@ class CameraHub:
         if pcm:
             for cb in list(self._audio_listeners):
                 cb(pcm)
+
+    # ---- xom H.264 video (WebCodecs) va JPEG iste'molchi hisobi -------------------
+    def add_video_listener(self, cb):
+        self._video_listeners.append(cb)
+
+    def remove_video_listener(self, cb):
+        if cb in self._video_listeners:
+            self._video_listeners.remove(cb)
+
+    def jpeg_acquire(self):
+        self._jpeg_consumers += 1
+
+    def jpeg_release(self):
+        self._jpeg_consumers = max(0, self._jpeg_consumers - 1)
 
     def add_audio_listener(self, cb):
         self._audio_listeners.append(cb)

@@ -23,7 +23,7 @@ from .tg_auth import verify_init_data
 
 log = logging.getLogger("web")
 STATIC = os.path.join(os.path.dirname(__file__), "static")
-JPEG, PCM = b"\x01", b"\x02"
+JPEG, PCM, VID = b"\x01", b"\x02", b"\x03"    # 0x03 = xom H.264 kadr (WebCodecs)
 
 
 def build_app(settings, hub, notifier) -> web.Application:
@@ -141,6 +141,8 @@ class ViewerConn:
         self.audio_on = False
         self.talking = False
         self.live_task = None
+        self.vcodec = "mjpeg"      # "mjpeg" (zaxira) yoki "h264" (WebCodecs, brauzer qo'llasa)
+        self._vwait_key = True     # H.264: toza boshlash uchun kalit kadrni kutish
 
     # thread'lardan xavfsiz yuborish
     def _push(self, kind: bytes, data: bytes, droppable=True):
@@ -169,6 +171,43 @@ class ViewerConn:
         if self.audio_on:
             self._push(PCM, pcm)
 
+    def _on_vframe(self, f):
+        """Xom H.264 kadrni WebCodecs tomoshabinga yuboradi (navbat to'lsa kalit kadrdan qayta boshlaydi)."""
+        data = VID + bytes([1 if f.is_key else 0]) + f.data
+        is_key = f.is_key
+        def put():
+            if self._vwait_key and not is_key:
+                return
+            if self.out.full():
+                try:
+                    while True:
+                        self.out.get_nowait()
+                except asyncio.QueueEmpty:
+                    pass
+                if not is_key:
+                    self._vwait_key = True
+                    return
+            self._vwait_key = False
+            self.out.put_nowait(data)
+        self.loop.call_soon_threadsafe(put)
+
+    def _start_video(self):
+        if self.vcodec == "h264":
+            self._vwait_key = True
+            self.hub.add_video_listener(self._on_vframe)
+        else:
+            self.hub.jpeg_acquire()
+            self.live_task = asyncio.create_task(self._live_pump())
+
+    def _stop_video(self):
+        if self.vcodec == "h264":
+            self.hub.remove_video_listener(self._on_vframe)
+        else:
+            self.hub.jpeg_release()
+            if self.live_task:
+                self.live_task.cancel()
+                self.live_task = None
+
     # ---- rejimlar --------------------------------------------------------------
     async def start_live(self):
         await self.stop_play()
@@ -177,16 +216,15 @@ class ViewerConn:
         self.mode = "live"
         self.hub.acquire()
         self.hub.add_audio_listener(self._on_pcm)
-        self.live_task = asyncio.create_task(self._live_pump())
+        self._start_video()
 
     async def stop_live(self):
         if self.mode != "live":
             return
         self.mode = None
         self.hub.remove_audio_listener(self._on_pcm)
+        self._stop_video()
         self.hub.release()
-        if self.live_task:
-            self.live_task.cancel()
 
     async def _live_pump(self):
         seq = -1
@@ -247,6 +285,15 @@ class ViewerConn:
         t = m.get("t")
         if t == "live":
             await self.start_live()
+        elif t == "vmode":
+            codec = "h264" if m.get("codec") == "h264" else "mjpeg"
+            if codec != self.vcodec:
+                if self.mode == "live":
+                    self._stop_video()
+                    self.vcodec = codec
+                    self._start_video()
+                else:
+                    self.vcodec = codec
         elif t == "play":
             await self.start_play(m)
         elif t == "pause":
