@@ -362,6 +362,8 @@ class V380Session:
             result = struct.unpack_from("<i", resp, 4)[0]
             if result in (-11, -12):
                 raise V380Error(f"kamera oqimni rad etdi ({result})")
+            audio_bits = resp[23] if len(resp) > 23 else 0
+            log.info("jonli oqim ochildi (javob %d bayt, audio biti=%d)", len(resp), audio_bits)
             start = bytearray(256)
             _put(start, 0, "<IH", 303, 0x3001)
             s.write(bytes(start))
@@ -376,6 +378,7 @@ class V380Session:
         video, vtotal = bytearray(), 0
         audio, atotal, next_a = bytearray(), 0, -1
         bad = 0
+        seen_types = set()
         while not stop():
             b = s.read_exact(1, 15)
             if b[0] != 0x7F:
@@ -386,6 +389,10 @@ class V380Session:
             if not (0 < ln <= 20000 and 0 < total and cur < total):
                 continue
             chunk = s.read_exact(ln, 15)
+            if typ not in seen_types:
+                seen_types.add(typ)
+                log.info("kadr turi %#x (uzunlik %d) — jami turlar: %s",
+                         typ, ln, " ".join(f"{t:#x}" for t in sorted(seen_types)))
             if typ in (0x00, 0x01, 0x28, 0x29):
                 if cur == 0 or total != vtotal:
                     video, vtotal = bytearray(), total
