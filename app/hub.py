@@ -1,0 +1,195 @@
+"""
+CameraHub: bitta kamera ulanishini ko'p tomoshabinlar o'rtasida bo'lishadi.
+
+* on_demand rejimi: kimdir mini app'ni ochsa yoki rasm/video so'rasa ulanadi,
+  IDLE_STOP_SEC davomida hech kim bo'lmasa uziladi -> SIM-karta trafigi tejaladi.
+* always rejimi: 24/7 ulangan (keyingi bosqich - odamni aniqlash uchun kerak).
+* Har bir kadr dekodlanadi (P-kadrlar uchun shart), JPEG esa MAX_FPS chastotada.
+"""
+
+import asyncio
+import logging
+import os
+import tempfile
+import threading
+import time
+from typing import Callable, List, Optional
+
+import cv2
+
+from v380cam.decoder import FrameDecoder
+from v380cam.protocol import VideoFrame
+from v380cam.recorder import RawRecorder
+from v380cam.source import CameraStream
+
+log = logging.getLogger("hub")
+
+
+class CameraHub:
+    def __init__(self, settings):
+        self.s = settings
+        self._fake = None
+        self._stream: Optional[CameraStream] = None
+        self._worker: Optional[threading.Thread] = None
+        self._lock = threading.Lock()
+        self._users = 0                  # faol tomoshabinlar/so'rovlar
+        self._last_use = time.monotonic()
+        self._jpeg: Optional[bytes] = None
+        self._jpeg_seq = 0
+        self._jpeg_at = 0.0
+        self._cond = threading.Condition()
+        self._taps: List[Callable[[VideoFrame], None]] = []
+        self.size = None
+        self.fps_in = 0.0
+
+    # ---- hayot sikli ------------------------------------------------------------
+    def _ensure_running(self):
+        with self._lock:
+            if self._stream is not None:
+                return
+            if self.s.fake_camera:
+                from tests.fake_v380 import FakeV380
+                if self._fake is None:
+                    self._fake = FakeV380(codec=self.s.fake_camera).start()
+                cfg = self._fake.cloud_config()
+            else:
+                cfg = self.s.camera
+            self._stream = CameraStream(cfg, watchdog_sec=self.s.watchdog_sec).start()
+            self._worker = threading.Thread(target=self._decode_loop, args=(self._stream,),
+                                            name="hub-decode", daemon=True)
+            self._worker.start()
+            log.info("kamera oqimi yoqildi")
+
+    def _shutdown_stream(self):
+        with self._lock:
+            st, self._stream = self._stream, None
+        if st:
+            st.stop()
+            log.info("kamera oqimi o'chirildi (tomoshabin yo'q)")
+        with self._cond:
+            self._jpeg = None
+
+    def acquire(self):
+        self._users += 1
+        self._last_use = time.monotonic()
+        self._ensure_running()
+
+    def release(self):
+        self._users = max(0, self._users - 1)
+        self._last_use = time.monotonic()
+
+    async def idle_watcher(self):
+        if self.s.stream_mode == "always":
+            self._ensure_running()
+        while True:
+            await asyncio.sleep(5)
+            if (self.s.stream_mode == "on_demand" and self._stream is not None
+                    and self._users == 0
+                    and time.monotonic() - self._last_use > self.s.idle_stop_sec):
+                await asyncio.to_thread(self._shutdown_stream)
+
+    def close(self):
+        self._shutdown_stream()
+        if self._fake:
+            self._fake.stop()
+
+    # ---- dekodlash ----------------------------------------------------------------
+    def _decode_loop(self, stream: CameraStream):
+        dec = FrameDecoder()
+        min_dt = 1.0 / max(self.s.max_fps, 0.5)
+        n, t0 = 0, time.monotonic()
+        while self._stream is stream:
+            f = stream.get(0.5)
+            if f is None:
+                continue
+            for tap in list(self._taps):
+                try:
+                    tap(f)
+                except Exception:
+                    log.exception("tap xatosi")
+            imgs = dec.decode(f)
+            if not imgs:
+                continue
+            n += 1
+            if time.monotonic() - t0 >= 2:
+                self.fps_in = n / (time.monotonic() - t0)
+                n, t0 = 0, time.monotonic()
+            now = time.monotonic()
+            if now - self._jpeg_at < min_dt:
+                continue
+            img = imgs[-1]
+            h, w = img.shape[:2]
+            self.size = (w, h)
+            if w > self.s.max_width:
+                img = cv2.resize(img, (self.s.max_width, int(h * self.s.max_width / w)),
+                                 interpolation=cv2.INTER_AREA)
+            ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, self.s.jpeg_quality])
+            if ok:
+                with self._cond:
+                    self._jpeg = buf.tobytes()
+                    self._jpeg_seq += 1
+                    self._jpeg_at = now
+                    self._cond.notify_all()
+
+    # ---- iste'molchilar uchun API --------------------------------------------------
+    def wait_jpeg(self, after_seq: int, timeout: float = 5.0):
+        """(seq, jpeg) yoki (after_seq, None). Thread ichida chaqiriladi."""
+        with self._cond:
+            self._cond.wait_for(lambda: self._jpeg is not None and self._jpeg_seq != after_seq,
+                                timeout=timeout)
+            if self._jpeg is not None and self._jpeg_seq != after_seq:
+                return self._jpeg_seq, self._jpeg
+            return after_seq, None
+
+    async def snapshot(self, timeout: float = 45.0) -> Optional[bytes]:
+        self.acquire()
+        try:
+            deadline = time.monotonic() + timeout
+            seq = -1
+            while time.monotonic() < deadline:
+                seq, jpg = await asyncio.to_thread(self.wait_jpeg, seq, 2.0)
+                if jpg:
+                    return jpg
+            return None
+        finally:
+            self.release()
+
+    async def record_clip(self, seconds: int) -> Optional[str]:
+        """MP4 klip yozadi (qayta kodlamasdan). Fayl yo'lini qaytaradi."""
+        seconds = max(3, min(seconds, self.s.clip_max_sec))
+        base = os.path.join(tempfile.gettempdir(), f"clip_{int(time.time())}")
+        rec = RawRecorder(base)
+        started = threading.Event()
+
+        def tap(f: VideoFrame):
+            rec.write(f)
+            if rec.frames:
+                started.set()
+
+        self.acquire()
+        self._taps.append(tap)
+        try:
+            ok = await asyncio.to_thread(started.wait, 45)
+            if not ok:
+                return None
+            await asyncio.sleep(seconds)
+        finally:
+            self._taps.remove(tap)
+            self.release()
+        return await asyncio.to_thread(rec.finish)
+
+    def status(self) -> dict:
+        st = self._stream.stats if self._stream else None
+        return {
+            "mode": self.s.stream_mode,
+            "running": self._stream is not None,
+            "connected": bool(st and st.connected),
+            "viewers": self._users,
+            "codec": st.codec if st else None,
+            "size": self.size,
+            "fps": round(self.fps_in, 1),
+            "traffic_mb": round(st.bytes_rx / 1048576, 1) if st else 0,
+            "reconnects": st.reconnects if st else 0,
+            "last_error": st.last_error if st else "",
+            "fake": bool(self.s.fake_camera),
+        }

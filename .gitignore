@@ -1,0 +1,11 @@
+.env
+.venv/
+venv/
+__pycache__/
+*.pyc
+recordings/
+snapshots/
+logs/
+*.h264
+*.h265
+*.bin

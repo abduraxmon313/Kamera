@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>DOM kamera</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+  :root {
+    --bg: var(--tg-theme-bg-color, #0f1115);
+    --fg: var(--tg-theme-text-color, #e8eaed);
+    --muted: var(--tg-theme-hint-color, #8a8f98);
+    --card: var(--tg-theme-secondary-bg-color, #1a1d23);
+    --accent: var(--tg-theme-button-color, #2f7cf6);
+    --accent-fg: var(--tg-theme-button-text-color, #fff);
+    --ok: #2fb36b; --bad: #e5484d; --warn: #e2a336;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--fg);
+    font: 15px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  .wrap { max-width: 900px; margin: 0 auto; padding: 12px; }
+  .video { position: relative; background: #000; border-radius: 12px; overflow: hidden;
+    aspect-ratio: 16 / 9; display: grid; place-items: center; }
+  .video img { width: 100%; height: 100%; object-fit: contain; display: block; }
+  .overlay { position: absolute; inset: 0; display: grid; place-items: center;
+    color: #cfd3da; text-align: center; padding: 16px; font-size: 14px; }
+  .badge { position: absolute; bottom: 8px; left: 8px; display: flex; gap: 6px; align-items: center;
+    background: rgba(0,0,0,.55); color: #fff; padding: 4px 8px; border-radius: 999px; font-size: 12px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--warn); }
+  .dot.ok { background: var(--bad); animation: pulse 1.4s infinite; }
+  @keyframes pulse { 50% { opacity: .35; } }
+  .fs { position: absolute; top: 8px; right: 8px; background: rgba(0,0,0,.55); color: #fff;
+    border: 0; border-radius: 8px; padding: 4px 8px; font-size: 16px; }
+  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; }
+  button.act { background: var(--accent); color: var(--accent-fg); border: 0; border-radius: 10px;
+    padding: 12px; font-size: 15px; font-weight: 600; }
+  button.act:disabled { opacity: .5; }
+  .card { background: var(--card); border-radius: 12px; padding: 10px 12px; margin-top: 12px; }
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; font-size: 13px; }
+  .stats b { display: block; font-size: 15px; }
+  .muted { color: var(--muted); font-size: 12px; }
+  .toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%);
+    background: #222; color: #fff; padding: 8px 14px; border-radius: 10px; font-size: 14px;
+    opacity: 0; transition: opacity .2s; pointer-events: none; }
+  .toast.show { opacity: .95; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="video" id="video">
+    <img id="frame" alt="">
+    <div class="overlay" id="overlay">Kameraga ulanmoqda…<br><span class="muted">4G kamera 5–20 soniyada javob beradi</span></div>
+    <div class="badge"><span class="dot" id="dot"></span><span id="live">ULANMOQDA</span></div>
+    <button class="fs" id="fs" title="To'liq ekran">⛶</button>
+  </div>
+
+  <div class="row">
+    <button class="act" id="snap">📸 Rasm olish</button>
+    <button class="act" id="clip">🎥 30 s video</button>
+  </div>
+
+  <div class="card">
+    <div class="stats">
+      <div><span class="muted">Ulanish</span><b id="s-conn">—</b></div>
+      <div><span class="muted">FPS</span><b id="s-fps">—</b></div>
+      <div><span class="muted">O'lcham</span><b id="s-size">—</b></div>
+      <div><span class="muted">Codec</span><b id="s-codec">—</b></div>
+      <div><span class="muted">Trafik</span><b id="s-mb">—</b></div>
+      <div><span class="muted">Qayta ulanish</span><b id="s-rec">—</b></div>
+    </div>
+    <div class="muted" id="s-err" style="margin-top:6px"></div>
+  </div>
+  <p class="muted">Rasm va videolar shu bot chatiga yuboriladi. Oynani yopsangiz, kamera oqimi
+    bir daqiqadan keyin o'chadi (SIM-karta trafigini tejash uchun).</p>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+const tg = window.Telegram && window.Telegram.WebApp;
+const initData = tg ? tg.initData : "";
+if (tg) { tg.ready(); tg.expand(); }
+
+const $ = (id) => document.getElementById(id);
+const img = $("frame"), overlay = $("overlay");
+let lastUrl = null, frames = 0, ws = null, retry = 1000;
+
+function toast(t) {
+  const el = $("toast"); el.textContent = t; el.classList.add("show");
+  clearTimeout(el._t); el._t = setTimeout(() => el.classList.remove("show"), 2500);
+}
+function setLive(on, text) {
+  $("dot").classList.toggle("ok", on); $("live").textContent = text;
+}
+
+function connect() {
+  if (!initData) {
+    overlay.innerHTML = "Bu sahifani Telegram bot ichidan oching.";
+    return;
+  }
+  const proto = location.protocol === "https:" ? "wss" : "ws";
+  ws = new WebSocket(`${proto}://${location.host}/ws`);
+  ws.binaryType = "blob";
+  ws.onopen = () => { ws.send(initData); retry = 1000; };
+  ws.onmessage = (ev) => {
+    if (typeof ev.data === "string") {
+      const m = JSON.parse(ev.data);
+      if (m.type === "error") { overlay.textContent = "⛔ " + m.error; overlay.style.display = ""; }
+      if (m.type === "status") showStatus(m);
+      return;
+    }
+    const url = URL.createObjectURL(ev.data);
+    img.onload = () => { if (lastUrl) URL.revokeObjectURL(lastUrl); lastUrl = url; };
+    img.src = url;
+    frames++;
+    overlay.style.display = "none";
+    setLive(true, "JONLI");
+  };
+  ws.onclose = (ev) => {
+    setLive(false, "UZILDI");
+    if (ev.code === 4403) return;           // ruxsat yo'q - qayta urinmaymiz
+    setTimeout(connect, retry); retry = Math.min(retry * 2, 15000);
+  };
+}
+
+function showStatus(s) {
+  $("s-conn").textContent = s.connected ? "✅" : (s.running ? "⏳" : "—");
+  $("s-fps").textContent = s.fps || "—";
+  $("s-size").textContent = s.size ? s.size.join("×") : "—";
+  $("s-codec").textContent = (s.codec || "—").toUpperCase();
+  $("s-mb").textContent = s.traffic_mb + " MB";
+  $("s-rec").textContent = s.reconnects;
+  $("s-err").textContent = s.last_error ? "Oxirgi xato: " + s.last_error : (s.fake ? "DEMO kamera rejimi" : "");
+  if (!s.connected && frames === 0) setLive(false, "ULANMOQDA");
+}
+
+async function api(path, body) {
+  const r = await fetch(path, { method: "POST", headers: { "X-Init-Data": initData,
+    "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
+  return r.json().catch(() => ({ ok: false }));
+}
+
+$("snap").onclick = async (e) => {
+  e.target.disabled = true;
+  const r = await api("/api/snapshot");
+  toast(r.ok ? "📸 Rasm chatga yuborildi" : "❌ " + (r.error || "xato"));
+  if (tg && r.ok) tg.HapticFeedback.notificationOccurred("success");
+  e.target.disabled = false;
+};
+$("clip").onclick = async (e) => {
+  e.target.disabled = true;
+  const r = await api("/api/clip", { seconds: 30 });
+  toast(r.ok ? `🎥 ${r.seconds} s video yozilmoqda, chatga keladi` : "❌ xato");
+  setTimeout(() => (e.target.disabled = false), 5000);
+};
+$("fs").onclick = () => {
+  const v = $("video");
+  if (document.fullscreenElement) document.exitFullscreen();
+  else if (v.requestFullscreen) v.requestFullscreen().catch(() => tg && tg.requestFullscreen && tg.requestFullscreen());
+  else if (tg && tg.requestFullscreen) tg.requestFullscreen();
+};
+connect();
+</script>
+</body>
+</html>
