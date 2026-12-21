@@ -53,6 +53,14 @@ class Geometry(unittest.TestCase):
         self.assertFalse(passages(DOOR, pts))
         self.assertEqual(passages(DOOR, pts, boxes=boxes), [("in", 3, True)])
 
+    def test_sparse_track_must_move_consistently(self):
+        pts = [point(x, y) for x, y in [(467, 151), (473, 146), (480, 140)]]
+        boxes = [(x - .04, y - .14, x + .04, y) for x, y in pts]
+        self.assertEqual(passages(DOOR, pts, boxes=boxes, times=[0, .33, .67]), [("in", 2, True)])
+        self.assertFalse(passages(DOOR, pts, boxes=boxes, times=[0, .1, .2]))
+        pts[1] = point(465, 146)
+        self.assertFalse(passages(DOOR, pts, boxes=boxes, times=[0, .33, .67]))
+
     def test_two_crossings_inside_segment(self):
         pts = [point(x, 140) for x in (421, 470, 498, 500, 455)]
         self.assertEqual(passages(DOOR, pts), [("in", 2, False), ("out", 4, False)])

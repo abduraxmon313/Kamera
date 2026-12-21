@@ -192,7 +192,11 @@ def passages(door, pts, *, label="person", ended=True, times=None, boxes=None):
             continue
         px, py = pts[i]
         u = ((px - ax) * asp * dx + (py - ay) * dy) / length2
-        if not -0.15 <= u <= 1.15:
+        # Kichik ramka (masalan, faqat bosh) uchun eshik uchlarini
+        # uzaytirmaymiz: bir odam ikki marta sanalmasin.
+        small = boxes and (boxes[i][3] - boxes[i][1]) < 0.16 * h
+        ext = 0 if small else 0.15
+        if not -ext <= u <= 1 + ext:
             continue
         step = -1 if at_end else 1
         for j in range(i + step, len(pts) if step > 0 else -1, step):
@@ -208,13 +212,18 @@ def passages(door, pts, *, label="person", ended=True, times=None, boxes=None):
             # Yozuv harakatdan boshlansa, odam allaqachon ostonada:
             # oyoq devor ortida, ramka esa kadr chetiga siljib torayadi.
             partial = False
-            if (boxes and abs(i - j) >= 3 and abs(dist[i]) < 0.055
-                    and abs(dist[j]) < 0.08 and progress >= 0.012):
+            if (at_end and boxes and not small and abs(dist[i]) < 0.055 and abs(dist[j]) < 0.08
+                    and progress >= 0.01 and (times is None or 0.45 <= abs(times[i] - times[j]) <= 3)):
+                a, b, c, d = boxes[i]
                 vertical = abs(dy) >= abs(dx)
                 outward = vx * (-edge if dy > 0 else edge) if vertical else vy * (edge if dx > 0 else -edge)
-                a, b, c, d = boxes[i]
                 clipped = min(a - x, x + w - c) / w if vertical else min(b - y, y + h - d) / h
-                partial = outward >= 0.045 and clipped <= 0.05
+                partial = outward >= 0.03 and clipped <= 0.05
+                if abs(i - j) == 2:
+                    # Kam FPS: uchta nuqtaning hammasi bir tomonga yurishi kerak.
+                    axis = 0 if vertical else 1
+                    mid = pts[i + step][axis]
+                    partial = partial and (pts[i][axis] - mid) * (mid - pts[j][axis]) > 0
             if partial or (progress >= 0.14 and progress >= 0.60 * travel):
                 hits.append((kind(edge if at_end else -edge), i, True))
                 break
