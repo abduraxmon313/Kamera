@@ -7,7 +7,7 @@ import av
 import numpy as np
 
 from .codec import detect_codec
-from .protocol import VideoFrame
+from .session import MediaFrame as VideoFrame
 
 log = logging.getLogger("v380.decoder")
 

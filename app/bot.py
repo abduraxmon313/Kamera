@@ -1,5 +1,6 @@
 """Telegram bot (aiogram 3): mini app tugmasi, rasm, video klip, holat."""
 
+import asyncio
 import logging
 import os
 
@@ -39,6 +40,30 @@ class Notifier:
                 os.remove(path)
 
 
+    async def send_sd_clip(self, chat_id: int, sd, rec, at: int, seconds: int):
+        import time as _t
+        when = _t.strftime("%d.%m %H:%M:%S", _t.gmtime(at))
+        msg = await self.bot.send_message(chat_id, f"💾 SD-kartadan {when} dan {seconds} s yuklanmoqda…")
+        path = None
+        try:
+            path = await asyncio.to_thread(sd.clip, rec, at, seconds)
+            if not path:
+                await msg.edit_text("❌ Yozuvdan video olinmadi.")
+                return
+            if os.path.getsize(path) > 49 * 1024 * 1024:
+                await msg.edit_text("❌ Video 50 MB dan katta - qisqaroq qism tanlang.")
+                return
+            await self.bot.send_video(chat_id, FSInputFile(path, filename=f"sd_{when}.mp4"),
+                                      caption=f"💾 SD-karta: {when}", supports_streaming=True)
+            await msg.delete()
+        except Exception as e:
+            log.exception("SD klip xatosi")
+            await msg.edit_text(f"❌ Xato: {e}")
+        finally:
+            if path and os.path.exists(path):
+                os.remove(path)
+
+
 def build_bot(settings, hub):
     bot = Bot(settings.bot_token)
     dp = Dispatcher()
@@ -59,7 +84,8 @@ def build_bot(settings, hub):
     @dp.message(Command("start"), allowed)
     async def start(m: Message):
         text = ("Salom! Bu DOM kamerasi boti.\n\n"
-                "📹 Jonli video - pastdagi tugma (mini app)\n"
+                "📹 Mini app: jonli video, ovoz, gaplashish, burish, chiroq,\n"
+                "   SD-kartadagi yozuvlar - pastdagi tugma\n"
                 "/rasm - hozirgi kadr\n"
                 "/video 30 - 30 soniyalik video\n"
                 "/holat - ulanish holati")

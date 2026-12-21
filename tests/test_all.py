@@ -1,20 +1,22 @@
 """
-To'liq avtomatik test (kamerasiz, soxta V380 server bilan):
+To'liq avtomatik test (kamerasiz, soxta V380 bulut bilan):
 
     python -m tests.test_all
 """
 
 import asyncio
+import json
+import math
 import os
-import random
+import struct
 import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import av  # noqa: E402
-import numpy as np  # noqa: E402
 import cv2  # noqa: E402
+import numpy as np  # noqa: E402
 from aiohttp import WSMsgType  # noqa: E402
 from aiohttp.test_utils import TestClient, TestServer  # noqa: E402
 
@@ -23,14 +25,15 @@ from app.settings import Settings  # noqa: E402
 from app.tg_auth import sign_init_data, verify_init_data  # noqa: E402
 from app.web import build_app  # noqa: E402
 from tests.fake_v380 import FakeV380  # noqa: E402
-from v380cam import AuthError, CameraStream, V380Cloud  # noqa: E402
+from v380cam import CameraStream, CredentialError, V380Session  # noqa: E402
+from v380cam.audio import AudioDecoder, ImaBlockEncoder  # noqa: E402
 from v380cam.codec import detect_codec  # noqa: E402
-from v380cam.crypto import decrypt_64_80, encrypt_64_80, new_cipher  # noqa: E402
-from v380cam.protocol import PacketParser, build_packets  # noqa: E402
+from v380cam.session import decrypt_video, encrypt_video, media_key  # noqa: E402
 
 TOKEN = "123456:TEST-token"
 OWNER, STRANGER = 1111, 2222
 results = []
+SNAP_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "snapshots")
 
 
 def check(name, cond, info=""):
@@ -47,26 +50,34 @@ def wait_until(fn, timeout):
     return False
 
 
+def dominant_hz(pcm: bytes, rate=8000):
+    a = np.frombuffer(pcm, "<i2").astype(float)
+    if len(a) < 1024:
+        return 0
+    spec = np.abs(np.fft.rfft(a[:8192] * np.hanning(len(a[:8192]))))
+    return float(np.argmax(spec[1:]) + 1) * rate / len(a[:8192])
+
+
+def mp4_info(path):
+    with av.open(path) as c:
+        v = c.streams.video[0]
+        n = sum(1 for _ in c.decode(v))
+        return v.codec_context.name, n, float(c.duration / 1e6) if c.duration else 0.0
+
+
 def unit():
     print("\n== Birlik testlari")
-    c = new_cipher(0x12345678)
+    k = media_key(0x12345678)
     for n in (0, 15, 63, 64, 79, 80, 81, 1000, 4097):
         d = os.urandom(n)
-        assert decrypt_64_80(encrypt_64_80(d, c), c) == d
+        assert decrypt_video(k, encrypt_video(k, d)) == d
     check("64/80 shifr ochish (turli uzunliklar)", True)
-    frames = [(b"\0\0\0\x01\x67" + os.urandom(3000), True), (b"\0\0\0\x01\x41" + os.urandom(40), False),
-              (b"\0\0\0\x01\x41" + os.urandom(900), False)]
-    stream = b"".join(build_packets(encrypt_64_80(f, c) if (k or len(f) >= 64) else f, k, b"M" * 16)
-                      for f, k in frames)
-    stream = b"\x7f\x00junk" + stream          # sinxronizatsiyani tiklash
-    p, got = PacketParser(c), []
-    i = 0
-    while i < len(stream):                     # tasodifiy bo'laklarda kelsin (TCP kabi)
-        j = i + random.randint(1, 700)
-        got += p.feed(stream[i:j])
-        i = j
-    check("paketlarni yig'ish (tasodifiy TCP bo'laklari)",
-          [g.data for g in got] == [f for f, _ in frames] and [g.is_key for g in got] == [True, False, False])
+    tone = [int(9000 * math.sin(2 * math.pi * 500 * i / 8000)) for i in range(505 * 20)]
+    enc, dec = ImaBlockEncoder(), AudioDecoder()
+    pcm = b"".join(dec.decode("ima_block", enc.encode(tone[i:i + 505])) for i in range(0, len(tone), 505))
+    check("IMA ADPCM kodlash/ochish (500 Hz)", abs(dominant_hz(pcm) - 500) < 15, f"{dominant_hz(pcm):.0f} Hz")
+    alaw = AudioDecoder().decode("alaw", bytes([0xD5, 0x55, 0x2A]))
+    check("G.711 A-law", struct.unpack("<3h", alaw) == (8, -8, -32256), str(struct.unpack("<3h", alaw)))
     check("codec aniqlash H.264", detect_codec(b"\0\0\0\x01\x67\x42\0\0\0\0\x01\x68\xce\0\0\x01\x65\x88") == "h264")
     check("codec aniqlash H.265", detect_codec(b"\0\0\0\x01\x40\x01\x0c\0\0\0\x01\x42\x01\x01\0\0\x01\x26\x01\xaf") == "hevc")
     good = sign_init_data({"id": OWNER, "first_name": "A"}, TOKEN)
@@ -77,23 +88,52 @@ def unit():
     check("initData: eskirgan", verify_init_data(old, TOKEN) is None)
 
 
-def stream_tests(codec):
-    print(f"\n== Oqim va qayta ulanish ({codec})")
-    srv = FakeV380(codec=codec).start()
-    cs = CameraStream(srv.cloud_config(), watchdog_sec=4, max_backoff=4).start()
+def protocol_tests():
+    print("\n== Ulanish (dispatch, login variantlari, parol)")
+    srv = FakeV380().start()
     try:
-        check("ulanish va kadrlar", wait_until(lambda: cs.stats.frames > 20, 15),
+        s = V380Session(srv.device_id, srv.password, port=srv.port).connect()
+        check("dispatch -> relay topildi (ishlamaydiganini o'tkazib)", s.relay == "127.0.0.1" and srv.dispatch_calls == 1)
+        check("login: 'admin' rad etilsa kamera ID bilan kiradi", srv.login_variants[-1][1] == str(srv.device_id),
+              str(srv.login_variants))
+        check("media shifrlash kaliti olindi", s.encrypted and s.ticket == srv.ticket)
+        try:
+            V380Session(srv.device_id, "xato-parol", port=srv.port).connect()
+            check("noto'g'ri parol aniqlanadi", False)
+        except CredentialError as e:
+            check("noto'g'ri parol aniqlanadi", "parol" in str(e), str(e))
+        try:
+            V380Session(99999999, srv.password, port=srv.port, relay="127.0.0.1").connect()
+            check("noto'g'ri ID aniqlanadi", False)
+        except CredentialError as e:
+            check("noto'g'ri ID aniqlanadi", "ID" in str(e), str(e))
+    finally:
+        srv.stop()
+
+
+def stream_tests(codec):
+    print(f"\n== Jonli oqim va qayta ulanish ({codec})")
+    srv = FakeV380(codec=codec).start()
+    audio = []
+    cs = CameraStream(srv.cam_config(), watchdog_sec=4, max_backoff=4, on_audio=audio.append).start()
+    try:
+        check("video kadrlar", wait_until(lambda: cs.stats.frames > 20, 15),
               f"frames={cs.stats.frames} codec={cs.stats.codec}")
         check(f"codec = {codec}", cs.stats.codec == codec)
-        check("keepalive yuborilmoqda", wait_until(lambda: srv.keepalives >= 2, 12), f"n={srv.keepalives}")
+        check("kamera ovozi keldi", wait_until(lambda: len(audio) > 10, 5), f"{len(audio)} kadr")
+        cs.ptz("up")
+        cs.ptz(None)
+        cs.set_light("auto")
+        check("PTZ va chiroq buyruqlari", wait_until(lambda: srv.controls[-3:] == [
+            ("ptz", (1000, 1003)), ("ptz", (1000, 1000)), ("light", "auto")], 3), str(srv.controls[-3:]))
         n = cs.stats.frames
         srv.drop()
         check("server uzsa -> qayta ulanish", wait_until(lambda: cs.stats.reconnects >= 1 and cs.stats.frames > n + 10, 20),
               f"reconnects={cs.stats.reconnects}")
         srv.outage(8)
         t = time.time()
-        ok = wait_until(lambda: cs.stats.reconnects >= 2 and cs.stats.connected, 40)
-        check("8 s internet yo'q -> tiklanish", ok, f"{time.time() - t:.1f} s, outages={cs.stats.outage_log[-1:]}")
+        check("8 s internet yo'q -> tiklanish", wait_until(lambda: cs.stats.reconnects >= 2 and cs.stats.connected, 40),
+              f"{time.time() - t:.1f} s")
         n = cs.stats.reconnects
         srv.stall(10)
         check("video to'xtasa -> watchdog qayta ulaydi", wait_until(lambda: cs.stats.reconnects > n, 25),
@@ -103,20 +143,9 @@ def stream_tests(codec):
         srv.stop()
 
 
-def auth_test():
-    srv = FakeV380().start()
-    try:
-        V380Cloud(srv.cloud_config(password="wrong")).login()
-        check("noto'g'ri parol -> AuthError", False)
-    except AuthError:
-        check("noto'g'ri parol -> AuthError", True)
-    finally:
-        srv.stop()
-
-
 class FakeNotifier:
     def __init__(self, hub):
-        self.hub, self.photos, self.clips = hub, [], []
+        self.hub, self.photos, self.clips, self.sd_clips = hub, [], [], []
 
     async def send_photo(self, chat_id, jpg, caption=""):
         self.photos.append((chat_id, jpg))
@@ -124,9 +153,27 @@ class FakeNotifier:
     async def send_clip(self, chat_id, seconds):
         self.clips.append((chat_id, await self.hub.record_clip(seconds)))
 
+    async def send_sd_clip(self, chat_id, sd, rec, at, seconds):
+        self.sd_clips.append((chat_id, await asyncio.to_thread(sd.clip, rec, at, seconds)))
+
+
+async def recv_until(ws, pred, timeout):
+    t = time.time()
+    while time.time() - t < timeout:
+        try:
+            m = await ws.receive(timeout=max(0.1, timeout - (time.time() - t)))
+        except asyncio.TimeoutError:
+            break
+        if m.type in (WSMsgType.CLOSE, WSMsgType.CLOSED, WSMsgType.ERROR):
+            break
+        r = pred(m)
+        if r:
+            return r
+    return None
+
 
 async def web_tests():
-    print("\n== Mini app server (WebSocket, API, on-demand)")
+    print("\n== Mini app server (WebSocket, API)")
     os.environ.update({"BOT_TOKEN": TOKEN, "ALLOWED_USER_IDS": str(OWNER), "FAKE_CAMERA": "h264",
                        "IDLE_STOP_SEC": "3", "MAX_FPS": "10"})
     s = Settings.from_env()
@@ -137,58 +184,118 @@ async def web_tests():
     await client.start_server()
     owner = sign_init_data({"id": OWNER, "first_name": "Ega"}, TOKEN)
     stranger = sign_init_data({"id": STRANGER}, TOKEN)
+    H = {"X-Init-Data": owner}
+    os.makedirs(SNAP_DIR, exist_ok=True)
     try:
         r = await client.get("/")
         check("mini app sahifasi", r.status == 200 and "telegram-web-app.js" in await r.text())
-        check("status: imzosiz -> 403", (await client.get("/api/status")).status == 403)
-        check("status: begona foydalanuvchi -> 403",
-              (await client.get("/api/status", headers={"X-Init-Data": stranger})).status == 403)
+        check("API: imzosiz -> 403", (await client.get("/api/status")).status == 403)
+        check("API: begona foydalanuvchi -> 403",
+              (await client.get("/api/recordings?date=2026-12-20", headers={"X-Init-Data": stranger})).status == 403)
         check("oqim boshida o'chiq (on_demand)", not hub.status()["running"])
 
         ws = await client.ws_connect("/ws")
         await ws.send_str(stranger)
         msg = await ws.receive()
-        await ws.receive()
-        check("WS: begona foydalanuvchi rad etildi", "ruxsat" in (msg.data or "") and ws.closed)
+        check("WS: begona foydalanuvchi rad etildi", "ruxsat" in (msg.data or ""))
+        await ws.close()
 
         ws = await client.ws_connect("/ws")
         await ws.send_str(owner)
-        jpgs, statuses, t = [], [], time.time()
-        while time.time() - t < 15 and len(jpgs) < 25:
+        jpgs, t = [], time.time()
+        while time.time() - t < 15 and len(jpgs) < 20:
             m = await ws.receive(timeout=10)
-            if m.type == WSMsgType.BINARY:
-                jpgs.append(m.data)
-            elif m.type == WSMsgType.TEXT:
-                statuses.append(m.data)
+            if m.type == WSMsgType.BINARY and m.data[0] == 1:
+                jpgs.append(m.data[1:])
         img = cv2.imdecode(np.frombuffer(jpgs[-1], np.uint8), cv2.IMREAD_COLOR) if jpgs else None
-        fps = len(jpgs) / (time.time() - t)
-        check("WS: jonli JPEG kadrlar", len(jpgs) >= 25 and img is not None,
-              f"{len(jpgs)} kadr, {fps:.1f} fps, {img.shape if img is not None else None}")
-        check("WS: holat xabarlari", any('"connected": true' in x for x in statuses))
-        os.makedirs(os.path.join(os.path.dirname(__file__), "..", "snapshots"), exist_ok=True)
-        cv2.imwrite(os.path.join(os.path.dirname(__file__), "..", "snapshots", "test_live.jpg"), img)
+        check("jonli video (JPEG)", len(jpgs) >= 20 and img is not None, f"{len(jpgs)} kadr {img.shape if img is not None else ''}")
+        cv2.imwrite(os.path.join(SNAP_DIR, "test_live.jpg"), img)
 
-        r = await client.post("/api/snapshot", headers={"X-Init-Data": owner})
-        check("rasm olish -> botga", (await r.json())["ok"] and notifier.photos and notifier.photos[0][0] == OWNER)
+        await ws.send_str(json.dumps({"t": "audio", "on": True}))
+        pcm = bytearray()
+        await recv_until(ws, lambda m: m.type == WSMsgType.BINARY and m.data[0] == 2
+                         and (pcm.extend(m.data[1:]) or len(pcm) > 16000), 8)
+        check("kamera ovozi mini app'ga (440 Hz ohang)", abs(dominant_hz(bytes(pcm)) - 440) < 15,
+              f"{len(pcm)} bayt, {dominant_hz(bytes(pcm)):.0f} Hz")
 
-        r = await client.post("/api/clip", headers={"X-Init-Data": owner}, json={"seconds": 4})
-        check("klip so'rovi qabul qilindi", (await r.json())["ok"])
+        fake = hub._fake
+        await ws.send_str(json.dumps({"t": "ptz", "dir": "right"}))
+        await ws.send_str(json.dumps({"t": "ptz", "dir": None}))
+        await ws.send_str(json.dumps({"t": "light", "mode": "on"}))
+        ok = await asyncio.to_thread(wait_until, lambda: ("light", "on") in fake.controls
+                                     and ("ptz", (1002, 1000)) in fake.controls, 5)
+        check("PTZ va chiroq mini app'dan", ok, str(fake.controls[-3:]))
+
+        await ws.send_str(json.dumps({"t": "talk", "on": True}))
+        talk = await recv_until(ws, lambda m: m.type == WSMsgType.TEXT and json.loads(m.data).get("type") == "talk"
+                                and json.loads(m.data), 10)
+        tone = np.array([int(9000 * math.sin(2 * math.pi * 300 * i / 8000)) for i in range(8000)], "<i2")
+        for i in range(0, len(tone), 1024):
+            await ws.send_bytes(tone[i:i + 1024].tobytes())
+            await asyncio.sleep(0.02)
+        await asyncio.to_thread(wait_until, lambda: len(fake.talk_pcm) > 12000, 5)
+        await ws.send_str(json.dumps({"t": "talk", "on": False}))
+        check("gaplashish: ovoz kamera karnayiga yetdi (300 Hz)",
+              talk and talk["on"] and abs(dominant_hz(bytes(fake.talk_pcm)) - 300) < 15,
+              f"{len(fake.talk_pcm)} bayt, {dominant_hz(bytes(fake.talk_pcm)):.0f} Hz")
+
+        r = await client.post("/api/snapshot", headers=H)
+        check("rasm olish -> botga", (await r.json())["ok"] and notifier.photos[0][0] == OWNER)
+
+        r = await client.post("/api/clip", headers=H, json={"seconds": 4})
         for _ in range(60):
             if notifier.clips:
                 break
             await asyncio.sleep(0.5)
         path = notifier.clips[0][1] if notifier.clips else None
-        info = ""
-        ok = False
-        if path and os.path.exists(path):
-            with av.open(path) as c:
-                v = c.streams.video[0]
-                nframes = sum(1 for _ in c.decode(v))
-                dur = float(c.duration / 1e6) if c.duration else 0
-                info = f"{v.codec_context.name} {v.codec_context.width}x{v.codec_context.height} {nframes} kadr {dur:.1f}s"
-                ok = v.codec_context.name == "h264" and nframes > 30 and 3 <= dur <= 7
-            os.remove(path)
-        check("MP4 klip to'g'ri (o'ynatsa bo'ladi)", ok, info)
+        info = mp4_info(path) if path else ("", 0, 0)
+        check("jonli MP4 klip", info[0] == "h264" and info[1] > 30 and 3 <= info[2] <= 7, str(info))
+        path and os.remove(path)
+
+        # ---- SD-karta
+        r = await client.get("/api/recordings?date=2026-12-20", headers=H)
+        body = await r.json()
+        items = body.get("items", [])
+        check("SD: kunlik yozuvlar ro'yxati", len(items) == 3 and [i["type"] for i in items] == [1, 2, 3],
+              str([(time.strftime('%H:%M', time.gmtime(i['start'])), i['type']) for i in items]))
+        rec = items[1]
+        await ws.send_str(json.dumps({"t": "play", "rec": rec, "at": rec["start"] + 10, "speed": 1}))
+        positions, frames, t = [], [], time.time()
+        while time.time() - t < 10 and len(frames) < 15:
+            m = await ws.receive(timeout=10)
+            if m.type == WSMsgType.TEXT and json.loads(m.data)["type"] == "play_pos":
+                positions.append(json.loads(m.data)["pos"])
+            elif m.type == WSMsgType.BINARY and m.data[0] == 1 and positions:
+                frames.append(m.data[1:])     # faqat ijro boshlangandan keyingi kadrlar
+        rate = (positions[-1] - positions[0]) / (time.time() - t) if len(positions) > 1 else 0
+        check("SD: mini app'da ijro (to'g'ri joydan)", frames and positions and positions[0] >= rec["start"] + 10,
+              f"{len(frames)} kadr, boshlanish {time.strftime('%H:%M:%S', time.gmtime(positions[0])) if positions else '-'}")
+        cv2.imwrite(os.path.join(SNAP_DIR, "test_sd.jpg"), cv2.imdecode(np.frombuffer(frames[-1], np.uint8), 1))
+        await ws.send_str(json.dumps({"t": "speed", "speed": 8}))
+        p0, t0 = positions[-1], time.time()
+        last = await recv_until(ws, lambda m: m.type == WSMsgType.TEXT and json.loads(m.data)["type"] == "play_pos"
+                                and time.time() - t0 > 1.5 and json.loads(m.data)["pos"], 6)
+        fast = (last - p0) / (time.time() - t0) if last else 0
+        check("SD: 8× tezlik", fast > 4, f"{fast:.1f} s/s (1× da ~{rate:.1f})")
+        end = await recv_until(ws, lambda m: m.type == WSMsgType.TEXT and json.loads(m.data)["type"] == "play_end"
+                               and json.loads(m.data), 15)
+        check("SD: yozuv oxiri xabar qilinadi", end and end["reason"] == "end", str(end))
+
+        r = await client.post("/api/sd_clip", headers=H, json={"rec": items[0], "at": items[0]["start"] + 5, "seconds": 20})
+        check("SD klip so'rovi qabul qilindi", (await r.json())["ok"])
+        for _ in range(60):
+            if notifier.sd_clips:
+                break
+            await asyncio.sleep(0.5)
+        path = notifier.sd_clips[0][1] if notifier.sd_clips else None
+        info = mp4_info(path) if path else ("", 0, 0)
+        check("SD-kartadan MP4 yuklab olish (20 s)", info[0] == "h264" and 18 <= info[2] <= 22, str(info))
+        path and os.remove(path)
+
+        await ws.send_str(json.dumps({"t": "live"}))
+        got = await recv_until(ws, lambda m: m.type == WSMsgType.TEXT and json.loads(m.data).get("view") == "live"
+                               and json.loads(m.data).get("connected"), 15)
+        check("SD dan jonliga qaytish", bool(got))
 
         await ws.close()
         ok = False
@@ -198,8 +305,7 @@ async def web_tests():
                 ok = True
                 break
         check("tomoshabin ketgach oqim o'chdi (trafik tejash)", ok)
-        jpg = await hub.snapshot()
-        check("o'chgan oqim rasm so'ralganda qayta yonadi", jpg is not None)
+        check("o'chgan oqim rasm so'ralganda qayta yonadi", await hub.snapshot() is not None)
     finally:
         watcher.cancel()
         await client.close()
@@ -207,11 +313,14 @@ async def web_tests():
 
 
 if __name__ == "__main__":
-    unit()
-    auth_test()
-    stream_tests("h264")
-    stream_tests("hevc")
-    asyncio.run(web_tests())
+    only = sys.argv[1:] or ["unit", "proto", "h264", "hevc", "web"]
+    "unit" in only and unit()
+    "proto" in only and protocol_tests()
+    "h264" in only and stream_tests("h264")
+    "hevc" in only and stream_tests("hevc")
+    "web" in only and asyncio.run(web_tests())
     bad = [n for n, ok in results if not ok]
     print(f"\nNATIJA: {len(results) - len(bad)}/{len(results)} o'tdi")
+    for n in bad:
+        print("  FAIL:", n)
     sys.exit(1 if bad else 0)

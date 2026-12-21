@@ -17,10 +17,12 @@ from typing import Callable, List, Optional
 
 import cv2
 
+from v380cam.audio import TALK_BLOCK, AudioDecoder
 from v380cam.decoder import FrameDecoder
-from v380cam.protocol import VideoFrame
 from v380cam.recorder import RawRecorder
-from v380cam.source import CameraStream
+from v380cam.session import MediaFrame as VideoFrame
+from v380cam.session import V380Session
+from v380cam.source import CamConfig, CameraStream
 
 log = logging.getLogger("hub")
 
@@ -41,20 +43,37 @@ class CameraHub:
         self._taps: List[Callable[[VideoFrame], None]] = []
         self.size = None
         self.fps_in = 0.0
+        self._audio_listeners: List[Callable[[bytes], None]] = []
+        self._adec = AudioDecoder()
+        self._talk_lock = threading.Lock()
+        self._talk = None
+        self._talk_buf = []
+
+    # ---- kamera sozlamasi ------------------------------------------------------
+    def cam_config(self) -> CamConfig:
+        if self.s.fake_camera:
+            from tests.fake_v380 import FakeV380
+            with self._lock:
+                if self._fake is None:
+                    self._fake = FakeV380(codec=self.s.fake_camera).start()
+            return self._fake.cam_config()
+        return self.s.camera
+
+    def new_session(self) -> V380Session:
+        """SD-karta va gaplashish uchun alohida login qilingan sessiya."""
+        return self.cam_config().session().connect()
 
     # ---- hayot sikli ------------------------------------------------------------
     def _ensure_running(self):
         with self._lock:
             if self._stream is not None:
                 return
-            if self.s.fake_camera:
-                from tests.fake_v380 import FakeV380
-                if self._fake is None:
-                    self._fake = FakeV380(codec=self.s.fake_camera).start()
-                cfg = self._fake.cloud_config()
-            else:
-                cfg = self.s.camera
-            self._stream = CameraStream(cfg, watchdog_sec=self.s.watchdog_sec).start()
+        cfg = self.cam_config()
+        with self._lock:
+            if self._stream is not None:
+                return
+            self._stream = CameraStream(cfg, watchdog_sec=self.s.watchdog_sec,
+                                        on_audio=self._on_audio).start()
             self._worker = threading.Thread(target=self._decode_loop, args=(self._stream,),
                                             name="hub-decode", daemon=True)
             self._worker.start()
@@ -89,6 +108,7 @@ class CameraHub:
                 await asyncio.to_thread(self._shutdown_stream)
 
     def close(self):
+        self.talk_stop()
         self._shutdown_stream()
         if self._fake:
             self._fake.stop()
@@ -178,6 +198,66 @@ class CameraHub:
             self.release()
         return await asyncio.to_thread(rec.finish)
 
+    # ---- ovoz (kameradan) ---------------------------------------------------------
+    def _on_audio(self, f: VideoFrame):
+        if not self._audio_listeners:
+            return
+        pcm = self._adec.decode(f.codec, f.data)
+        if pcm:
+            for cb in list(self._audio_listeners):
+                cb(pcm)
+
+    def add_audio_listener(self, cb):
+        self._audio_listeners.append(cb)
+
+    def remove_audio_listener(self, cb):
+        if cb in self._audio_listeners:
+            self._audio_listeners.remove(cb)
+
+    # ---- boshqaruv -----------------------------------------------------------------
+    def ptz(self, direction: Optional[str]):
+        st = self._stream
+        if st is None or not st.stats.connected:
+            raise RuntimeError("jonli oqim ulanmagan")
+        st.ptz(direction)
+
+    def light(self, mode: str):
+        st = self._stream
+        if st is None or not st.stats.connected:
+            raise RuntimeError("jonli oqim ulanmagan")
+        st.set_light(mode)
+
+    # ---- gaplashish (mikrofon -> kamera) -------------------------------------------
+    def talk_start(self):
+        with self._talk_lock:
+            if self._talk is None:
+                self._talk = self.new_session().open_talk()
+                self._talk_buf = []
+                log.info("gaplashish boshlandi")
+
+    def talk_feed(self, pcm16: bytes):
+        """8 kHz mono int16 LE. 505 namunalik bloklarga yig'ib yuboradi."""
+        import struct
+        with self._talk_lock:
+            if self._talk is None:
+                return
+            self._talk_buf.extend(struct.unpack(f"<{len(pcm16) // 2}h", pcm16[: len(pcm16) // 2 * 2]))
+            while len(self._talk_buf) >= TALK_BLOCK:
+                blk, self._talk_buf = self._talk_buf[:TALK_BLOCK], self._talk_buf[TALK_BLOCK:]
+                try:
+                    self._talk.send_block(blk)
+                except OSError:
+                    self._talk.close()
+                    self._talk = None
+                    raise
+
+    def talk_stop(self):
+        with self._talk_lock:
+            if self._talk is not None:
+                self._talk.close()
+                self._talk = None
+                log.info("gaplashish tugadi")
+
     def status(self) -> dict:
         st = self._stream.stats if self._stream else None
         return {
@@ -192,4 +272,7 @@ class CameraHub:
             "reconnects": st.reconnects if st else 0,
             "last_error": st.last_error if st else "",
             "fake": bool(self.s.fake_camera),
+            "relay": st.relay if st else "",
+            "audio_frames": st.audio_frames if st else 0,
+            "talking": self._talk is not None,
         }

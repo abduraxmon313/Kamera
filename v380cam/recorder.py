@@ -15,7 +15,7 @@ from typing import Optional
 import av
 
 from .codec import detect_codec
-from .protocol import VideoFrame
+from .session import MediaFrame as VideoFrame
 
 log = logging.getLogger("v380.recorder")
 
@@ -27,6 +27,7 @@ class RawRecorder:
         self.codec: Optional[str] = None
         self.frames = 0
         self.t_first = self.t_last = None
+        self.ts_first = self.ts_last = 0      # kamera vaqt belgilari (ms), bo'lsa FPS shundan
 
     @property
     def raw_path(self):
@@ -43,9 +44,15 @@ class RawRecorder:
         self._f.write(f.data)
         self.frames += 1
         self.t_last = time.monotonic()
+        ts = getattr(f, "ts", 0)
+        if ts:
+            self.ts_first = self.ts_first or ts
+            self.ts_last = ts
 
     @property
     def fps(self) -> float:
+        if self.frames > 1 and self.ts_last > self.ts_first:
+            return max(1.0, min(60.0, (self.frames - 1) * 1000 / (self.ts_last - self.ts_first)))
         if not self.t_first or self.frames < 2 or self.t_last <= self.t_first:
             return 15.0
         return max(1.0, min(60.0, (self.frames - 1) / (self.t_last - self.t_first)))

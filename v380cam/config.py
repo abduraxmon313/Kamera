@@ -10,7 +10,7 @@ import logging
 import os
 import sys
 
-from .cloud import DEFAULT_SERVER, CloudConfig
+from .source import CamConfig
 
 KEYRING_SERVICE = "v380-monitor"
 
@@ -38,19 +38,19 @@ def get_password(device_id: int) -> str:
     sys.exit("[!] Kamera paroli topilmadi. Avval:  python -m tools.set_password")
 
 
-def load_config(require_password: bool = True) -> CloudConfig:
+def load_config(require_password: bool = True) -> CamConfig:
     _load_dotenv()
     dev = os.environ.get("V380_DEVICE_ID", "").strip()
     if not dev.isdigit():
         sys.exit("[!] .env faylida V380_DEVICE_ID (faqat raqam) ko'rsatilmagan")
     device_id = int(dev)
-    return CloudConfig(
+    return CamConfig(
         device_id=device_id,
         password=get_password(device_id) if require_password else "",
-        server=os.environ.get("V380_SERVER", "").strip() or DEFAULT_SERVER,
-        api_port=int(os.environ.get("V380_API_PORT", 8089)),
-        register_port=int(os.environ.get("V380_REGISTER_PORT", 8900)),
-        stream_port=int(os.environ.get("V380_STREAM_PORT", 8800)),
+        username=os.environ.get("V380_USERNAME", "").strip() or "admin",
+        port=int(os.environ.get("V380_PORT", 8800)),
+        relay=os.environ.get("V380_RELAY", "").strip(),
+        hd=os.environ.get("V380_HD", "1").strip() not in ("0", "false", "no"),
     )
 
 

@@ -32,7 +32,7 @@ class Opened:
         if self.args.fake:
             from tests.fake_v380 import FakeV380
             self.fake = FakeV380(codec=self.args.fake).start()
-            cfg = self.fake.cloud_config()
+            cfg = self.fake.cam_config()
         else:
             cfg = load_config()
         self.kw.setdefault("watchdog_sec", watchdog_sec())

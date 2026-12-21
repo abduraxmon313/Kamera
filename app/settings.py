@@ -4,7 +4,7 @@ import os
 from dataclasses import dataclass, field
 from typing import FrozenSet, Optional
 
-from v380cam.cloud import DEFAULT_SERVER, CloudConfig
+from v380cam.source import CamConfig
 
 
 def _env(name, default=None):
@@ -19,7 +19,7 @@ class Settings:
     public_url: str
     port: int
     fake_camera: Optional[str]           # "h264"/"hevc" - kamerasiz demo
-    camera: Optional[CloudConfig]
+    camera: Optional[CamConfig]
     stream_mode: str                     # on_demand | always
     idle_stop_sec: int
     max_fps: float
@@ -27,6 +27,7 @@ class Settings:
     jpeg_quality: int
     watchdog_sec: float
     clip_max_sec: int
+    sd_clip_max_sec: int
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -46,11 +47,11 @@ class Settings:
             if not (dev and dev.isdigit() and pw):
                 raise SystemExit("V380_DEVICE_ID va V380_PASSWORD o'rnatilmagan "
                                  "(yoki demo uchun FAKE_CAMERA=h264)")
-            cam = CloudConfig(device_id=int(dev), password=pw,
-                              server=_env("V380_SERVER", DEFAULT_SERVER),
-                              api_port=int(_env("V380_API_PORT", 8089)),
-                              register_port=int(_env("V380_REGISTER_PORT", 8900)),
-                              stream_port=int(_env("V380_STREAM_PORT", 8800)))
+            cam = CamConfig(device_id=int(dev), password=pw,
+                            username=_env("V380_USERNAME", "admin"),
+                            port=int(_env("V380_PORT", 8800)),
+                            relay=_env("V380_RELAY", "") or _env("V380_SERVER", ""),
+                            hd=_env("V380_HD", "1") not in ("0", "false", "no"))
         mode = _env("STREAM_MODE", "on_demand")
         if mode not in ("on_demand", "always"):
             raise SystemExit("STREAM_MODE faqat on_demand yoki always bo'lishi mumkin")
@@ -62,4 +63,5 @@ class Settings:
             jpeg_quality=int(_env("JPEG_QUALITY", 70)),
             watchdog_sec=float(_env("V380_WATCHDOG_SEC", 20)),
             clip_max_sec=int(_env("CLIP_MAX_SEC", 60)),
+            sd_clip_max_sec=int(_env("SD_CLIP_MAX_SEC", 300)),
         )

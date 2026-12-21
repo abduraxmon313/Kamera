@@ -2,7 +2,7 @@
 <html lang="uz">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <title>DOM kamera</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
@@ -13,36 +13,82 @@
     --card: var(--tg-theme-secondary-bg-color, #1a1d23);
     --accent: var(--tg-theme-button-color, #2f7cf6);
     --accent-fg: var(--tg-theme-button-text-color, #fff);
-    --ok: #2fb36b; --bad: #e5484d; --warn: #e2a336;
+    --c1: #2f7cf6; --c2: #e2a336; --c3: #e5484d; --ok: #2fb36b;
   }
-  * { box-sizing: border-box; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html, body { margin: 0; background: var(--bg); color: var(--fg);
     font: 15px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
-  .wrap { max-width: 900px; margin: 0 auto; padding: 12px; }
+  .wrap { max-width: 900px; margin: 0 auto; padding: 10px 12px 24px; }
   .video { position: relative; background: #000; border-radius: 12px; overflow: hidden;
-    aspect-ratio: 16 / 9; display: grid; place-items: center; }
+    aspect-ratio: 16 / 9; display: grid; place-items: center; touch-action: none; }
   .video img { width: 100%; height: 100%; object-fit: contain; display: block; }
-  .overlay { position: absolute; inset: 0; display: grid; place-items: center;
-    color: #cfd3da; text-align: center; padding: 16px; font-size: 14px; }
+  .overlay { position: absolute; inset: 0; display: grid; place-items: center; color: #cfd3da;
+    text-align: center; padding: 16px; font-size: 14px; background: rgba(0,0,0,.35); }
   .badge { position: absolute; bottom: 8px; left: 8px; display: flex; gap: 6px; align-items: center;
-    background: rgba(0,0,0,.55); color: #fff; padding: 4px 8px; border-radius: 999px; font-size: 12px; }
-  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--warn); }
-  .dot.ok { background: var(--bad); animation: pulse 1.4s infinite; }
+    background: rgba(0,0,0,.6); color: #fff; padding: 3px 9px; border-radius: 999px; font-size: 12px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: #999; }
+  .dot.live { background: var(--c3); animation: pulse 1.4s infinite; }
+  .dot.play { background: var(--ok); }
   @keyframes pulse { 50% { opacity: .35; } }
-  .fs { position: absolute; top: 8px; right: 8px; background: rgba(0,0,0,.55); color: #fff;
-    border: 0; border-radius: 8px; padding: 4px 8px; font-size: 16px; }
-  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; }
+  .corner { position: absolute; top: 8px; right: 8px; display: flex; gap: 6px; }
+  .ibtn { background: rgba(0,0,0,.55); color: #fff; border: 0; border-radius: 8px;
+    min-width: 34px; height: 34px; font-size: 17px; }
+  .tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 10px 0; background: var(--card);
+    padding: 4px; border-radius: 12px; }
+  .tabs button { border: 0; background: transparent; color: var(--fg); padding: 9px; border-radius: 9px;
+    font-size: 15px; font-weight: 600; }
+  .tabs button.on { background: var(--accent); color: var(--accent-fg); }
+  .card { background: var(--card); border-radius: 12px; padding: 10px 12px; margin-top: 10px; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
   button.act { background: var(--accent); color: var(--accent-fg); border: 0; border-radius: 10px;
-    padding: 12px; font-size: 15px; font-weight: 600; }
-  button.act:disabled { opacity: .5; }
-  .card { background: var(--card); border-radius: 12px; padding: 10px 12px; margin-top: 12px; }
-  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; font-size: 13px; }
-  .stats b { display: block; font-size: 15px; }
+    padding: 11px 10px; font-size: 15px; font-weight: 600; }
+  button.sec { background: rgba(127,127,127,.18); color: var(--fg); border: 0; border-radius: 10px;
+    padding: 9px 10px; font-size: 14px; font-weight: 600; }
+  button.sec.on { background: var(--accent); color: var(--accent-fg); }
+  button:disabled { opacity: .45; }
+  .ctl { display: grid; grid-template-columns: 150px 1fr; gap: 14px; align-items: center; }
+  .pad { display: grid; grid-template-columns: repeat(3, 46px); grid-template-rows: repeat(3, 46px); gap: 4px;
+    justify-content: center; }
+  .pad button { border: 0; border-radius: 10px; background: rgba(127,127,127,.2); color: var(--fg);
+    font-size: 20px; touch-action: none; user-select: none; -webkit-user-select: none; }
+  .pad button:active, .pad button.held { background: var(--accent); color: var(--accent-fg); }
+  .side { display: grid; gap: 8px; }
+  .talk { padding: 14px 10px; font-size: 16px; touch-action: none; user-select: none; -webkit-user-select: none; }
+  .talk.held { background: var(--c3) !important; }
+  .seg { display: flex; background: rgba(127,127,127,.15); border-radius: 10px; padding: 3px; gap: 3px; }
+  .seg button { flex: 1; border: 0; background: transparent; color: var(--fg); padding: 7px 4px;
+    border-radius: 8px; font-size: 13px; font-weight: 600; }
+  .seg button.on { background: var(--accent); color: var(--accent-fg); }
+  .label { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; font-size: 12px; color: var(--muted); }
+  .stats b { display: block; font-size: 14px; color: var(--fg); }
+  .day { display: grid; grid-template-columns: 44px 1fr 44px; gap: 6px; }
+  .day input { width: 100%; background: rgba(127,127,127,.15); color: var(--fg); border: 0; border-radius: 10px;
+    padding: 9px; font-size: 15px; text-align: center; }
+  .timeline { position: relative; height: 46px; margin-top: 10px; background: rgba(127,127,127,.15);
+    border-radius: 8px; overflow: hidden; touch-action: none; }
+  .timeline .s { position: absolute; top: 6px; bottom: 16px; min-width: 2px; border-radius: 2px; }
+  .timeline .t1 { background: var(--c1); } .timeline .t2 { background: var(--c2); } .timeline .t3 { background: var(--c3); }
+  .timeline .hr { position: absolute; bottom: 1px; font-size: 9px; color: var(--muted); transform: translateX(-50%); }
+  .timeline .cur { position: absolute; top: 0; bottom: 0; width: 2px; background: #fff; box-shadow: 0 0 3px #000; display: none; }
+  .legend { display: flex; gap: 12px; font-size: 12px; color: var(--muted); margin-top: 6px; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
+  .list { margin-top: 8px; max-height: 320px; overflow: auto; }
+  .item { display: grid; grid-template-columns: 10px 1fr auto auto; gap: 10px; align-items: center;
+    padding: 9px 2px; border-bottom: 1px solid rgba(127,127,127,.15); }
+  .item .k { width: 10px; height: 28px; border-radius: 3px; }
+  .item small { color: var(--muted); }
+  .item.playing { background: rgba(47,124,246,.12); }
+  .speeds { display: flex; gap: 4px; flex-wrap: wrap; }
+  .speeds button { flex: 1; min-width: 40px; }
   .muted { color: var(--muted); font-size: 12px; }
-  .toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%);
-    background: #222; color: #fff; padding: 8px 14px; border-radius: 10px; font-size: 14px;
-    opacity: 0; transition: opacity .2s; pointer-events: none; }
+  .hidden { display: none !important; }
+  .toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); background: #222; color: #fff;
+    padding: 9px 14px; border-radius: 10px; font-size: 14px; opacity: 0; transition: opacity .2s;
+    pointer-events: none; max-width: 90%; text-align: center; z-index: 9; }
   .toast.show { opacity: .95; }
+  @media (max-width: 380px) { .ctl { grid-template-columns: 1fr; } }
 </style>
 </head>
 <body>
@@ -50,28 +96,98 @@
   <div class="video" id="video">
     <img id="frame" alt="">
     <div class="overlay" id="overlay">Kameraga ulanmoqda…<br><span class="muted">4G kamera 5–20 soniyada javob beradi</span></div>
-    <div class="badge"><span class="dot" id="dot"></span><span id="live">ULANMOQDA</span></div>
-    <button class="fs" id="fs" title="To'liq ekran">⛶</button>
-  </div>
-
-  <div class="row">
-    <button class="act" id="snap">📸 Rasm olish</button>
-    <button class="act" id="clip">🎥 30 s video</button>
-  </div>
-
-  <div class="card">
-    <div class="stats">
-      <div><span class="muted">Ulanish</span><b id="s-conn">—</b></div>
-      <div><span class="muted">FPS</span><b id="s-fps">—</b></div>
-      <div><span class="muted">O'lcham</span><b id="s-size">—</b></div>
-      <div><span class="muted">Codec</span><b id="s-codec">—</b></div>
-      <div><span class="muted">Trafik</span><b id="s-mb">—</b></div>
-      <div><span class="muted">Qayta ulanish</span><b id="s-rec">—</b></div>
+    <div class="badge"><span class="dot" id="dot"></span><span id="badge">ULANMOQDA</span></div>
+    <div class="corner">
+      <button class="ibtn" id="sound" title="Ovoz">🔇</button>
+      <button class="ibtn" id="fs" title="To'liq ekran">⛶</button>
     </div>
-    <div class="muted" id="s-err" style="margin-top:6px"></div>
   </div>
-  <p class="muted">Rasm va videolar shu bot chatiga yuboriladi. Oynani yopsangiz, kamera oqimi
-    bir daqiqadan keyin o'chadi (SIM-karta trafigini tejash uchun).</p>
+
+  <div class="tabs">
+    <button id="tab-live" class="on">📹 Jonli</button>
+    <button id="tab-sd">💾 SD-karta</button>
+  </div>
+
+  <!-- ===================== JONLI ===================== -->
+  <div id="pane-live">
+    <div class="card">
+      <div class="ctl">
+        <div>
+          <div class="label" style="text-align:center">Kamerani burish (bosib turing)</div>
+          <div class="pad">
+            <span></span><button data-dir="up">▲</button><span></span>
+            <button data-dir="left">◀</button><span></span><button data-dir="right">▶</button>
+            <span></span><button data-dir="down">▼</button><span></span>
+          </div>
+        </div>
+        <div class="side">
+          <button class="act talk" id="talk">🎤 Bosib turib gapiring</button>
+          <div>
+            <div class="label">💡 Chiroq</div>
+            <div class="seg" id="light">
+              <button data-mode="on">Yoq</button><button data-mode="off">O'chir</button><button data-mode="auto">Avto</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="grid2" style="margin-top:10px">
+      <button class="act" id="snap">📸 Rasm olish</button>
+      <button class="act" id="clip">🎥 30 s video</button>
+    </div>
+    <div class="card">
+      <div class="stats">
+        <div>Ulanish<b id="s-conn">—</b></div>
+        <div>FPS<b id="s-fps">—</b></div>
+        <div>O'lcham<b id="s-size">—</b></div>
+        <div>Codec<b id="s-codec">—</b></div>
+        <div>Trafik<b id="s-mb">—</b></div>
+        <div>Qayta ulanish<b id="s-rec">—</b></div>
+      </div>
+      <div class="muted" id="s-err" style="margin-top:6px"></div>
+    </div>
+  </div>
+
+  <!-- ===================== SD-KARTA ===================== -->
+  <div id="pane-sd" class="hidden">
+    <div class="card">
+      <div class="day">
+        <button class="sec" id="prev">◀</button>
+        <input type="date" id="date">
+        <button class="sec" id="next">▶</button>
+      </div>
+      <div class="timeline" id="timeline"><div class="cur" id="cur"></div></div>
+      <div class="legend"><span><i style="background:var(--c1)"></i>Doimiy</span>
+        <span><i style="background:var(--c2)"></i>Harakat</span><span><i style="background:var(--c3)"></i>Signal</span></div>
+    </div>
+
+    <div class="card hidden" id="player">
+      <div class="row" style="justify-content:space-between">
+        <b id="p-time">--:--:--</b>
+        <button class="sec" id="back-live">📹 Jonliga qaytish</button>
+      </div>
+      <div class="label" style="margin-top:8px">Tezlik</div>
+      <div class="speeds" id="speeds">
+        <button class="sec on" data-s="1">1×</button><button class="sec" data-s="2">2×</button>
+        <button class="sec" data-s="4">4×</button><button class="sec" data-s="8">8×</button>
+        <button class="sec" data-s="16">16×</button><button class="sec" data-s="32">32×</button>
+      </div>
+      <div class="grid2" style="margin-top:8px">
+        <button class="sec" id="back10">⏪ 10 s</button>
+        <button class="sec" id="fwd10">10 s ⏩</button>
+      </div>
+      <div class="label" style="margin-top:10px">Shu joydan yuklab olish (Telegram chatga keladi)</div>
+      <div class="speeds" id="dl">
+        <button class="sec" data-sec="30">30 s</button><button class="sec" data-sec="60">1 daq</button>
+        <button class="sec" data-sec="180">3 daq</button><button class="sec" data-sec="300">5 daq</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="row" style="justify-content:space-between"><b>Yozuvlar</b><span class="muted" id="count"></span></div>
+      <div class="list" id="list"><div class="muted">Yuklanmoqda…</div></div>
+    </div>
+  </div>
 </div>
 <div class="toast" id="toast"></div>
 
@@ -79,47 +195,55 @@
 const tg = window.Telegram && window.Telegram.WebApp;
 const initData = tg ? tg.initData : "";
 if (tg) { tg.ready(); tg.expand(); }
-
 const $ = (id) => document.getElementById(id);
 const img = $("frame"), overlay = $("overlay");
-let lastUrl = null, frames = 0, ws = null, retry = 1000;
+const TYPE = { 1: "Doimiy", 2: "Harakat", 3: "Signal" };
+let ws = null, retry = 1000, lastUrl = null, view = "live";
+let recs = [], playing = null, playPos = 0, speed = 1;
 
-function toast(t) {
-  const el = $("toast"); el.textContent = t; el.classList.add("show");
-  clearTimeout(el._t); el._t = setTimeout(() => el.classList.remove("show"), 2500);
-}
-function setLive(on, text) {
-  $("dot").classList.toggle("ok", on); $("live").textContent = text;
-}
+function toast(t) { const el = $("toast"); el.textContent = t; el.classList.add("show");
+  clearTimeout(el._t); el._t = setTimeout(() => el.classList.remove("show"), 2600); }
+function haptic() { try { tg && tg.HapticFeedback.impactOccurred("light"); } catch (e) {} }
+function badge(kind, text) { $("dot").className = "dot " + kind; $("badge").textContent = text; }
+const pad2 = (n) => String(n).padStart(2, "0");
+const hms = (s) => { const d = new Date(s * 1000); return `${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}:${pad2(d.getUTCSeconds())}`; };
+const send = (o) => ws && ws.readyState === 1 && ws.send(JSON.stringify(o));
 
+// ---------------- WebSocket ----------------
 function connect() {
-  if (!initData) {
-    overlay.innerHTML = "Bu sahifani Telegram bot ichidan oching.";
-    return;
-  }
-  const proto = location.protocol === "https:" ? "wss" : "ws";
-  ws = new WebSocket(`${proto}://${location.host}/ws`);
-  ws.binaryType = "blob";
-  ws.onopen = () => { ws.send(initData); retry = 1000; };
+  if (!initData) { overlay.innerHTML = "Bu sahifani Telegram bot ichidan oching."; return; }
+  ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
+  ws.binaryType = "arraybuffer";
+  ws.onopen = () => { ws.send(initData); retry = 1000; if (playing) send({ t: "play", rec: playing, at: playPos, speed }); };
   ws.onmessage = (ev) => {
-    if (typeof ev.data === "string") {
-      const m = JSON.parse(ev.data);
-      if (m.type === "error") { overlay.textContent = "⛔ " + m.error; overlay.style.display = ""; }
-      if (m.type === "status") showStatus(m);
-      return;
-    }
-    const url = URL.createObjectURL(ev.data);
-    img.onload = () => { if (lastUrl) URL.revokeObjectURL(lastUrl); lastUrl = url; };
-    img.src = url;
-    frames++;
-    overlay.style.display = "none";
-    setLive(true, "JONLI");
+    if (typeof ev.data === "string") return onJson(JSON.parse(ev.data));
+    const u8 = new Uint8Array(ev.data);
+    if (u8[0] === 1) {
+      const url = URL.createObjectURL(new Blob([u8.subarray(1)], { type: "image/jpeg" }));
+      img.onload = () => { if (lastUrl) URL.revokeObjectURL(lastUrl); lastUrl = url; };
+      img.src = url;
+      overlay.classList.add("hidden");
+      if (!playing) badge("live", "JONLI");
+    } else if (u8[0] === 2) playPcm(ev.data);
   };
   ws.onclose = (ev) => {
-    setLive(false, "UZILDI");
-    if (ev.code === 4403) return;           // ruxsat yo'q - qayta urinmaymiz
+    badge("", "UZILDI");
+    if (ev.code === 4403) return;
     setTimeout(connect, retry); retry = Math.min(retry * 2, 15000);
   };
+}
+
+function onJson(m) {
+  if (m.type === "error") { toast("❌ " + m.error); if (m.error.includes("ruxsat")) { overlay.textContent = "⛔ Ruxsat yo'q"; overlay.classList.remove("hidden"); } }
+  else if (m.type === "ok") toast("✅ " + m.msg);
+  else if (m.type === "status") showStatus(m);
+  else if (m.type === "play_pos") { playPos = m.pos; $("p-time").textContent = hms(m.pos); badge("play", "SD " + hms(m.pos) + (speed > 1 ? ` · ${speed}×` : "")); moveCursor(m.pos); }
+  else if (m.type === "play_end" && playing && m.rec === playing.id) {
+    if (m.reason === "end") { const i = recs.findIndex(r => r.id === playing.id);
+      if (i >= 0 && i + 1 < recs.length) { play(recs[i + 1], recs[i + 1].start); return; } toast("Yozuv tugadi"); }
+    else if (m.reason !== "stopped") toast("❌ " + m.reason);
+  }
+  else if (m.type === "talk") $("talk").classList.toggle("held", m.on);
 }
 
 function showStatus(s) {
@@ -130,28 +254,186 @@ function showStatus(s) {
   $("s-mb").textContent = s.traffic_mb + " MB";
   $("s-rec").textContent = s.reconnects;
   $("s-err").textContent = s.last_error ? "Oxirgi xato: " + s.last_error : (s.fake ? "DEMO kamera rejimi" : "");
-  if (!s.connected && frames === 0) setLive(false, "ULANMOQDA");
+  if (s.view === "live" && !s.connected) { badge("", "ULANMOQDA"); }
 }
 
+// ---------------- Ovoz (tinglash) ----------------
+let actx = null, nextT = 0, soundOn = false;
+function playPcm(buf) {
+  if (!actx || !soundOn) return;
+  const s16 = new Int16Array(buf.slice(1));
+  const b = actx.createBuffer(1, s16.length, 8000), ch = b.getChannelData(0);
+  for (let i = 0; i < s16.length; i++) ch[i] = s16[i] / 32768;
+  const src = actx.createBufferSource(); src.buffer = b; src.connect(actx.destination);
+  const now = actx.currentTime;
+  if (nextT < now + 0.05 || nextT > now + 1.0) nextT = now + 0.15;
+  src.start(nextT); nextT += b.duration;
+}
+$("sound").onclick = async () => {
+  soundOn = !soundOn;
+  if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)();
+  if (actx.state === "suspended") await actx.resume();
+  $("sound").textContent = soundOn ? "🔊" : "🔇";
+  send({ t: "audio", on: soundOn });
+  toast(soundOn ? "🔊 Kamera ovozi yoqildi" : "🔇 Ovoz o'chirildi");
+};
+
+// ---------------- Gaplashish (mikrofon) ----------------
+let mic = null, micCtx = null, proc = null, talking = false;
+async function talkStart(e) {
+  e.preventDefault(); if (talking) return; talking = true; haptic();
+  $("talk").classList.add("held");
+  try {
+    if (!mic) mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+    micCtx = micCtx || new (window.AudioContext || window.webkitAudioContext)();
+    if (micCtx.state === "suspended") await micCtx.resume();
+    send({ t: "talk", on: true });
+    const src = micCtx.createMediaStreamSource(mic);
+    proc = micCtx.createScriptProcessor(2048, 1, 1);
+    const ratio = micCtx.sampleRate / 8000;
+    proc.onaudioprocess = (ev) => {
+      if (!talking || !ws || ws.readyState !== 1) return;
+      const inp = ev.inputBuffer.getChannelData(0);
+      const n = Math.floor(inp.length / ratio), out = new Int16Array(n);
+      for (let k = 0; k < n; k++) {                       // o'rtacha qiymat bilan 8 kHz ga tushirish
+        const a = Math.floor(k * ratio), z = Math.max(a + 1, Math.floor((k + 1) * ratio));
+        let sum = 0; for (let i = a; i < z; i++) sum += inp[i];
+        out[k] = Math.max(-32768, Math.min(32767, Math.round(sum / (z - a) * 32767)));
+      }
+      ws.send(out.buffer);
+    };
+    src.connect(proc); proc.connect(micCtx.destination);
+  } catch (err) { toast("🎤 Mikrofonga ruxsat berilmadi"); talkStop(); }
+}
+function talkStop() {
+  if (!talking) return; talking = false;
+  $("talk").classList.remove("held");
+  if (proc) { proc.disconnect(); proc.onaudioprocess = null; proc = null; }
+  send({ t: "talk", on: false });
+}
+const talkBtn = $("talk");
+talkBtn.addEventListener("pointerdown", talkStart);
+["pointerup", "pointercancel", "pointerleave"].forEach(ev => talkBtn.addEventListener(ev, talkStop));
+talkBtn.addEventListener("contextmenu", e => e.preventDefault());
+
+// ---------------- PTZ va chiroq ----------------
+document.querySelectorAll(".pad button").forEach(b => {
+  const go = (e) => { e.preventDefault(); b.classList.add("held"); haptic(); send({ t: "ptz", dir: b.dataset.dir }); };
+  const stop = () => { if (!b.classList.contains("held")) return; b.classList.remove("held"); send({ t: "ptz", dir: null }); };
+  b.addEventListener("pointerdown", go);
+  ["pointerup", "pointercancel", "pointerleave"].forEach(ev => b.addEventListener(ev, stop));
+  b.addEventListener("contextmenu", e => e.preventDefault());
+});
+document.querySelectorAll("#light button").forEach(b => b.onclick = () => {
+  document.querySelectorAll("#light button").forEach(x => x.classList.toggle("on", x === b));
+  send({ t: "light", mode: b.dataset.mode }); haptic();
+});
+
+// ---------------- REST ----------------
 async function api(path, body) {
-  const r = await fetch(path, { method: "POST", headers: { "X-Init-Data": initData,
-    "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
-  return r.json().catch(() => ({ ok: false }));
+  const r = await fetch(path, { method: body ? "POST" : "GET", headers: { "X-Init-Data": initData,
+    "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+  return r.json().catch(() => ({ ok: false, error: "server javob bermadi" }));
+}
+$("snap").onclick = async (e) => { e.target.disabled = true; toast("📸 Olinmoqda…");
+  const r = await api("/api/snapshot", {}); toast(r.ok ? "📸 Rasm chatga yuborildi" : "❌ " + (r.error || "xato"));
+  e.target.disabled = false; };
+$("clip").onclick = async (e) => { e.target.disabled = true;
+  const r = await api("/api/clip", { seconds: 30 }); toast(r.ok ? `🎥 ${r.seconds} s video yozilmoqda, chatga keladi` : "❌ xato");
+  setTimeout(() => (e.target.disabled = false), 5000); };
+
+// ---------------- Tablar ----------------
+function setView(v) {
+  view = v;
+  $("tab-live").classList.toggle("on", v === "live"); $("tab-sd").classList.toggle("on", v === "sd");
+  $("pane-live").classList.toggle("hidden", v !== "live"); $("pane-sd").classList.toggle("hidden", v !== "sd");
+  if (v === "sd" && !recs.length) loadDay();
+}
+$("tab-live").onclick = () => { setView("live"); if (playing) backToLive(); };
+$("tab-sd").onclick = () => setView("sd");
+
+// ---------------- SD-karta ----------------
+const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`; };
+$("date").value = todayStr();
+function shiftDay(n) { const d = new Date($("date").value + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() + n);
+  $("date").value = d.toISOString().slice(0, 10); loadDay(); }
+$("prev").onclick = () => shiftDay(-1); $("next").onclick = () => shiftDay(1); $("date").onchange = loadDay;
+const dayStart = () => Date.parse($("date").value + "T00:00:00Z") / 1000;
+
+async function loadDay() {
+  $("list").innerHTML = '<div class="muted">Kameradan so\'ralmoqda… (4G orqali 5–30 s)</div>';
+  $("count").textContent = "";
+  renderTimeline([]);
+  const r = await api("/api/recordings?date=" + $("date").value);
+  if (!r.ok) { $("list").innerHTML = `<div class="muted">❌ ${r.error || "xato"}</div>`; return; }
+  recs = r.items; renderTimeline(recs); renderList();
+}
+function renderTimeline(items) {
+  const tl = $("timeline"), base = dayStart();
+  tl.querySelectorAll(".s,.hr").forEach(e => e.remove());
+  for (const r of items) {
+    const d = document.createElement("div"); d.className = "s t" + (r.type in TYPE ? r.type : 1);
+    d.style.left = ((r.start - base) / 864) + "%"; d.style.width = Math.max(0.2, (r.end - r.start) / 864) + "%";
+    tl.appendChild(d);
+  }
+  for (const h of [0, 6, 12, 18, 24]) { const t = document.createElement("div"); t.className = "hr";
+    t.style.left = (h / 24 * 100) + "%"; t.textContent = pad2(h) + ":00";
+    if (h === 0) t.style.transform = "translateX(2px)"; if (h === 24) t.style.transform = "translateX(calc(-100% - 2px))";
+    tl.appendChild(t); }
+}
+function moveCursor(pos) { const c = $("cur"), base = dayStart();
+  if (pos < base || pos > base + 86400) { c.style.display = "none"; return; }
+  c.style.display = "block"; c.style.left = ((pos - base) / 864) + "%"; }
+$("timeline").onclick = (e) => {
+  if (!recs.length) return;
+  const rect = e.currentTarget.getBoundingClientRect();
+  const t = dayStart() + Math.round((e.clientX - rect.left) / rect.width * 86400);
+  let best = recs.find(r => t >= r.start && t < r.end);
+  if (!best) best = recs.reduce((a, r) => Math.abs(r.start - t) < Math.abs(a.start - t) ? r : a);
+  play(best, Math.max(best.start, Math.min(t, best.end - 1)));
+};
+function renderList() {
+  $("count").textContent = recs.length ? recs.length + " ta" : "";
+  if (!recs.length) { $("list").innerHTML = '<div class="muted">Bu kunda yozuv yo\'q</div>'; return; }
+  $("list").innerHTML = "";
+  for (const r of recs) {
+    const el = document.createElement("div"); el.className = "item"; el.dataset.id = r.id;
+    const dur = r.end - r.start;
+    el.innerHTML = `<span class="k t${r.type}" style="background:var(--c${r.type in TYPE ? r.type : 1})"></span>
+      <div><b>${hms(r.start)}</b> – ${hms(r.end)}<br><small>${TYPE[r.type] || "Yozuv"} · ${Math.floor(dur / 60)} daq ${dur % 60} s</small></div>
+      <button class="sec">▶</button><button class="sec">⬇</button>`;
+    const [pb, db] = el.querySelectorAll("button");
+    pb.onclick = () => play(r, r.start);
+    db.onclick = () => download(r, r.start, Math.min(dur, 300));
+    $("list").appendChild(el);
+  }
+}
+function play(r, at) {
+  playing = r; playPos = at; haptic();
+  $("player").classList.remove("hidden");
+  document.querySelectorAll(".item").forEach(e => e.classList.toggle("playing", +e.dataset.id === r.id));
+  overlay.innerHTML = "SD-kartadan yuklanmoqda…"; overlay.classList.remove("hidden");
+  badge("play", "SD " + hms(at));
+  send({ t: "play", rec: r, at, speed });
+}
+function backToLive() { playing = null; $("player").classList.add("hidden"); $("cur").style.display = "none";
+  document.querySelectorAll(".item").forEach(e => e.classList.remove("playing"));
+  overlay.innerHTML = "Jonli videoga qaytilmoqda…"; overlay.classList.remove("hidden"); send({ t: "live" }); }
+$("back-live").onclick = () => { backToLive(); setView("live"); };
+document.querySelectorAll("#speeds button").forEach(b => b.onclick = () => {
+  speed = +b.dataset.s; document.querySelectorAll("#speeds button").forEach(x => x.classList.toggle("on", x === b));
+  send({ t: "speed", speed });
+});
+function seek(d) { if (!playing) return; const at = Math.max(playing.start, Math.min(playing.end - 1, playPos + d)); play(playing, at); }
+$("back10").onclick = () => seek(-10); $("fwd10").onclick = () => seek(10);
+document.querySelectorAll("#dl button").forEach(b => b.onclick = () => playing && download(playing, playPos, +b.dataset.sec));
+async function download(r, at, sec) {
+  const left = r.end - at; sec = Math.max(5, Math.min(sec, left));
+  const res = await api("/api/sd_clip", { rec: r, at, seconds: sec });
+  toast(res.ok ? `⬇ ${hms(at)} dan ${res.seconds} s — chatga keladi` : "❌ " + (res.error || "xato"));
 }
 
-$("snap").onclick = async (e) => {
-  e.target.disabled = true;
-  const r = await api("/api/snapshot");
-  toast(r.ok ? "📸 Rasm chatga yuborildi" : "❌ " + (r.error || "xato"));
-  if (tg && r.ok) tg.HapticFeedback.notificationOccurred("success");
-  e.target.disabled = false;
-};
-$("clip").onclick = async (e) => {
-  e.target.disabled = true;
-  const r = await api("/api/clip", { seconds: 30 });
-  toast(r.ok ? `🎥 ${r.seconds} s video yozilmoqda, chatga keladi` : "❌ xato");
-  setTimeout(() => (e.target.disabled = false), 5000);
-};
+// ---------------- To'liq ekran ----------------
 $("fs").onclick = () => {
   const v = $("video");
   if (document.fullscreenElement) document.exitFullscreen();
