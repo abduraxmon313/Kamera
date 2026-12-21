@@ -29,6 +29,8 @@ class Settings:
     clip_max_sec: int
     sd_clip_max_sec: int
     db_url: Optional[str] = None
+    frigate_token: Optional[str] = None   # Frigate oqimni o'qishi uchun maxfiy kalit
+    frigate_url: Optional[str] = None     # Frigate API manzili (masalan http://frigate.railway.internal:5000)
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -66,4 +68,6 @@ class Settings:
             clip_max_sec=int(_env("CLIP_MAX_SEC", 60)),
             sd_clip_max_sec=int(_env("SD_CLIP_MAX_SEC", 300)),
             db_url=_env("DATABASE_URL"),
+            frigate_token=_env("FRIGATE_TOKEN"),
+            frigate_url=(_env("FRIGATE_URL") or "").rstrip("/") or None,
         )

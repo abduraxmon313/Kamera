@@ -11,6 +11,7 @@ Simulyatsiya: drop(), outage(sec), stall(sec).
 import hashlib
 import json
 import math
+import os
 import secrets
 import socket
 import struct
@@ -43,6 +44,10 @@ class FakeV380:
         self._refuse_until = self._stall_until = 0.0
         self._conns, self._lock = set(), threading.Lock()
         self.logins = self.live_sessions = 0
+        self._vid = threading.local()                       # har oqimga alohida o'quvchi (VideoCapture thread-safe emas)
+        self._vid_path = os.environ.get("FAKE_VIDEO")       # haqiqiy video (sinov): aylanib qaytadi
+        if os.environ.get("FAKE_SIZE"):                      # masalan 1280x720
+            self.w, self.h = (int(x) for x in os.environ["FAKE_SIZE"].lower().split("x"))
         self.login_variants = []
         self.controls = []            # (turi, baytlar)
         self.talk_pcm = bytearray()   # kamera "karnayi"ga kelgan ovoz
@@ -300,16 +305,18 @@ class FakeV380:
             for pk in enc.encode(self._picture(i, when, label=f"SD #{rid}")):
                 data = encrypt_video(self.key, bytes(pk))
                 fr = struct.pack("<IH4xQI", i, 0 if pk.is_keyframe else 1, ts, len(data)) + data
-                c.sendall(struct.pack("<BBHHxx", 0x7F, 0, pkt_no & 0xFFFF, len(fr)) + fr)
-                pkt_no += 1
-                if pkt_no % 200 == 0:                                # oyna to'ldi: ack kutamiz
-                    c.sendall(struct.pack("<BBHHxx", 0x6F, 0, 0, 0))
-                    while True:
-                        a = self._recv(c, 32)
-                        if struct.unpack_from("<I", a, 0)[0] == 364 and a[4] == 2:
-                            break
-                        if a[4] == 3:
-                            return
+                for k in range(0, len(fr), 32000):                   # paket uzunligi 16 bitli: katta kadr bo'laklanadi
+                    part = fr[k:k + 32000]
+                    c.sendall(struct.pack("<BBHHxx", 0x7F, 0, pkt_no & 0xFFFF, len(part)) + part)
+                    pkt_no += 1
+                    if pkt_no % 200 == 0:                            # oyna to'ldi: ack kutamiz
+                        c.sendall(struct.pack("<BBHHxx", 0x6F, 0, 0, 0))
+                        while True:
+                            a = self._recv(c, 32)
+                            if struct.unpack_from("<I", a, 0)[0] == 364 and a[4] == 2:
+                                break
+                            if a[4] == 3:
+                                return
         c.sendall(struct.pack("<BBHHxx", 0xEF, 0, 0, 0))
         try:
             while c.recv(4096):        # mijoz yopguncha kutamiz (haqiqiy kamera kabi)
@@ -363,10 +370,22 @@ class FakeV380:
         enc.options = opts
         return enc
 
+    def _video_frame(self):
+        cap = getattr(self._vid, "cap", None)
+        if cap is None:
+            cap = self._vid.cap = cv2.VideoCapture(self._vid_path)
+        ok, img = cap.read()
+        if not ok:
+            cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+            ok, img = cap.read()
+        return cv2.resize(img, (self.w, self.h)) if ok else None
+
     def _picture(self, n, when, label="FAKE V380 LIVE"):
-        img = np.full((self.h, self.w, 3), 40, np.uint8)
-        x = int((n * 7) % (self.w - 80))
-        cv2.rectangle(img, (x, 120), (x + 80, 220), (0, 200, 255), -1)
+        img = self._video_frame() if self._vid_path else None
+        if img is None:
+            img = np.full((self.h, self.w, 3), 40, np.uint8)
+            x = int((n * 7) % (self.w - 80))
+            cv2.rectangle(img, (x, 120), (x + 80, 220), (0, 200, 255), -1)
         cv2.putText(img, when.strftime("%Y-%m-%d %H:%M:%S"), (10, 40),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.9, (255, 255, 255), 2)
         cv2.putText(img, f"{label} #{n}", (10, self.h - 20), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (200, 200, 200), 2)

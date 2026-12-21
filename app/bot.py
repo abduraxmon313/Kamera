@@ -208,6 +208,16 @@ def build_bot(settings, hub, store):
             f"Qayta ulanishlar: {s['reconnects']}\n"
             f"Oxirgi xato: {s['last_error'] or '-'}")
 
+    presence = None
+    if getattr(settings, "frigate_url", None):            # Frigate ulangan: kirdi/chiqdi xabarlari
+        from .presence_bot import PresenceBot
+        presence = PresenceBot(bot, store, settings)
+        presence.register(dp, allowed)
+    notifier.presence = presence
+
+    from .door_bot import DoorBot                        # /eshik — eshikni SD yozuvlardan o'rganish
+    DoorBot(bot, store, hub, settings).register(dp, allowed)
+
     @dp.message()
     async def other(m: Message):
         if m.from_user and store.is_admin(m.from_user.id):
@@ -219,6 +229,9 @@ def build_bot(settings, hub, store):
                            reply_markup=request_kb())
 
     async def on_startup():
+        if presence:
+            presence.watcher.start()
+            log.info("Frigate kuzatuvi yoqildi: %s", settings.frigate_url)
         if settings.public_url:
             try:
                 await bot.set_chat_menu_button(menu_button=MenuButtonWebApp(
@@ -226,5 +239,10 @@ def build_bot(settings, hub, store):
             except Exception as e:
                 log.warning("menu tugmasi o'rnatilmadi: %s", e)
 
+    async def on_shutdown():
+        if presence:
+            await presence.watcher.stop()
+
     dp.startup.register(on_startup)
+    dp.shutdown.register(on_shutdown)
     return bot, dp, notifier

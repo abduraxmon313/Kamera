@@ -20,10 +20,16 @@ orqali xuddi V380 Pro ilovasi kabi ulanadi.
 | SD-kartadan MP4 yuklab olish (30 s – 5 daq) → chatga | ⬇ tugmasi |
 | Faqat ruxsat berilgan Telegram foydalanuvchilar | `ALLOWED_USER_IDS` |
 | Uzilsa avtomatik qayta ulanish | avtomatik |
+| **Kim uyga kirdi/chiqdi** — rasm bilan xabar (Frigate) | bot xabarlari |
+| Begona odam → «👤 Bu kim?» → ism → keyingi safar taniydi | xabardagi tugma, `/yuz Ism` |
+| Eshikni SD-karta yozuvlaridan o'rganish va tasdiqlash | `/eshik` |
+| Eshikni qo'lda chizish | Mini app → Jonli → Eshik chizig'i |
+| Kim uyda, kim tashqarida | `/odamlar` |
+| Adminlik so'rash / tasdiqlash | `/start` (begona) → egaga xabar |
 
 **Muhim:** bu V380 ning rasmiy API'si emas. Protokol ochiq manbali
 [cimplesid/v380-mac](https://github.com/cimplesid/v380-mac) (MIT) dan Python'ga
-ko'chirilgan va soxta kamera bilan 48 ta avtomatik testda sinalgan,
+ko'chirilgan va soxta kamera bilan 66 ta avtomatik testda sinalgan,
 lekin **sizning haqiqiy kamerangizda hali sinalmagan**.
 
 ## Kerakli narsalar (faqat 4 ta)
@@ -78,6 +84,45 @@ python -m tools.probe
 `probe` relay → login → jonli video va ovoz → SD-karta ro'yxatini tekshiradi,
 `logs/probe_*.json` ga hisobot yozadi (parolsiz). Kamerani burmaydi va sozlamalarni o'zgartirmaydi.
 
+## Kim kirdi/chiqdi: Frigate (ixtiyoriy, ikkinchi servis)
+
+[Frigate](https://github.com/blakeblackshear/frigate) — ochiq kodli NVR: odamni topadi (OpenVINO, GPU shart emas),
+yuzni taniydi va harakat izini beradi. Kamera servisi kamera videosini Frigate'ga **qayta kodlamasdan**
+ichki tarmoq orqali uzatadi (`/frigate/stream.ts`), bot esa Frigate voqealarini kuzatib xabar yuboradi:
+
+- 🏠 **Ali uyga kirdi** / 🚶 **Ali uydan chiqdi** — rasm bilan, «🎥 Video» tugmasi bilan;
+- ⚠️ **Begona odam uyga kirdi** → «👤 Bu kim?» → ism yozasiz → yuz Frigate kutubxonasiga qo'shiladi;
+- eshik sozlanmaguncha: «👤 Ali ko'rindi» (bir odam haqida 3 daqiqada bir marta).
+
+**Eshik.** Kirdi/chiqdi eshik chizig'ini kesib o'tishdan aniqlanadi. `/eshik` → «🔍 SD yozuvlardan o'rganish»:
+bot SD-kartadagi so'nggi «Harakat» yozuvlarini yuklab, odamlar qayerdan kirib-chiqishini topadi, rasmda
+ko'rsatadi va «To'g'rimi?» deb so'raydi; keyin eshikdan o'tgan odam misolini ko'rsatib yo'nalishni tasdiqlatadi.
+Topilmasa yoki noto'g'ri bo'lsa — mini app'da ikki nuqta va «uy ichkarisi» tomonini bosib o'zingiz chizasiz.
+Xabardagi «↔️ Yo'nalish noto'g'ri» tugmasi ham yo'nalishni tuzatadi.
+
+### Railway'da sozlash
+
+1. **Kamera** servisi → Variables:
+   - `FRIGATE_TOKEN` = uzun tasodifiy satr (masalan 40 ta harf-raqam) — oqim shu kalit bilan himoyalangan.
+2. **New → GitHub Repo → Kamera** (ikkinchi servis), nomini **Frigate** qo'ying:
+   - Settings → **Root Directory**: `/frigate` (o'zining `Dockerfile` va `railway.json` i bor);
+   - Settings → **Volumes**: `/media/frigate` ga volume ulang (rasmlar, yozuvlar, yuzlar, baza; 20 GB dan);
+   - Variables:
+     - `FRIGATE_KAMERA_URL` = `http://${{Kamera.RAILWAY_PRIVATE_DOMAIN}}:8080/frigate/stream.ts?token=${{Kamera.FRIGATE_TOKEN}}`
+     - `DETECT_WIDTH` / `DETECT_HEIGHT` — ixtiyoriy, standart `960` / `1080` (ikki linzali 1920×2160 kameraning
+       yarmi). Oddiy 16:9 kamera bo'lsa: `1280` / `720`.
+   - Networking → Generate Domain, port **8971** — Frigate veb-interfeysi (login `admin`, parol birinchi
+     ishga tushishda Frigate logiga yoziladi).
+3. **Kamera** servisi → Variables: `FRIGATE_URL` = `http://${{Frigate.RAILWAY_PRIVATE_DOMAIN}}:5000`
+4. Botga `/eshik` yozing va eshikni o'rgating. Oila a'zolarini tanitish: begona xabaridagi «👤 Bu kim?»
+   yoki `/yuz Ism` + yuz aniq ko'ringan 2–3 ta rasm.
+
+Kerakli resurs: Frigate uchun ~2 GB RAM va 1–2 vCPU (Railway pulli tarif). Frigate logida
+`SHM size ... too small` ogohlantirishi chiqsa — `DETECT_WIDTH/HEIGHT` ni kamaytiring.
+
+**Diqqat — SIM trafigi:** Frigate kamerani **24/7** ko'radi. 363 kbit/s da bu sutkasiga ~4 GB,
+oyiga ~120 GB 4G trafik. SIM-karta tarifi cheksiz bo'lishi kerak.
+
 ## SIM-karta trafigi
 
 Har bir ko'rish kameraning 4G trafigini sarflaydi (HD da soatiga yuzlab MB bo'lishi mumkin;
@@ -95,13 +140,17 @@ SD-karta ijrosi ham trafik sarflaydi (yozuv kameradan 4G orqali o'qiladi).
 ## Tuzilish
 
 ```
-app/        bot (aiogram), mini app serveri (aiohttp), SD-karta xizmati, interfeys (static/index.html)
+app/        bot (aiogram), mini app serveri (aiohttp), SD-karta xizmati, interfeys (static/index.html),
+            presence*.py (Frigate: kirdi/chiqdi), door*.py (eshikni o'rganish), restream.py (Frigate oqimi)
+frigate/    Frigate servisi: Dockerfile, config.template.yml, start.sh (Railway Root Directory: /frigate)
 v380cam/    V380 relay protokoli: session.py (login, jonli, SD, gaplashish, PTZ), audio, dekoder, MP4
 tools/      Windows diagnostika: probe, set_password
-tests/      soxta V380 bulut va 48 ta avtomatik test:  python -m tests.test_all
+tests/      soxta V380 bulut va 66 ta avtomatik test:  python -m tests.test_all
 ```
 
 ## Litsenziyalar
 
 Protokol: cimplesid/v380-mac (MIT) — `THIRD_PARTY_LICENSE_v380-mac.txt`;
-avvalgi tadqiqot: j-bloggs/v380-4g-stream (MIT) — `THIRD_PARTY_LICENSE_v380-4g-stream.txt`.
+avvalgi tadqiqot: j-bloggs/v380-4g-stream (MIT) — `THIRD_PARTY_LICENSE_v380-4g-stream.txt`;
+odam detektori: NanoDet-Plus, OpenCV Zoo (Apache-2.0) — `app/models/NANODET_LICENSE.txt`;
+shrift: Inter (SIL OFL) — `app/static/fonts/Inter-OFL.txt`; Frigate (MIT) — alohida Docker image.

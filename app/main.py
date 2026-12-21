@@ -29,7 +29,7 @@ async def main():
     bot, dp, notifier = build_bot(s, hub, store)
     runner = web.AppRunner(build_app(s, hub, notifier, store))
     await runner.setup()
-    await web.TCPSite(runner, "0.0.0.0", s.port).start()
+    await web.TCPSite(runner, None, s.port).start()   # IPv4 + IPv6 (Railway ichki tarmog'i IPv6)
     logging.info("veb-server: port %d", s.port)
     watcher = asyncio.create_task(hub.idle_watcher())
     try:

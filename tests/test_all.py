@@ -11,6 +11,7 @@ import os
 import struct
 import sys
 import time
+from fractions import Fraction
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -312,13 +313,145 @@ async def web_tests():
         hub.close()
 
 
+async def presence_tests():
+    """Frigate integratsiyasi: eshik geometriyasi, o'rganish, MPEG-TS ko'prigi, kuzatuvchi, /api/door."""
+    print("\n== Kirdi/chiqdi (Frigate), eshik, oqim ko'prigi")
+    import math as _m
+    import random as _r
+    import tempfile as _tf
+    from app.admins import AdminStore
+    from app.doorgeo import direction
+    from app.doorlearn import PersonDetector, Track, learn_door
+    from app.presence import PresenceWatcher
+    from app.restream import TsMuxer
+    from v380cam.session import MediaFrame
+
+    door = {"line": [[0.4, 0.2], [0.4, 0.9]], "inside": -1}
+    check("eshik: chapdan o'ngga = kirdi", direction(door, [(0.1, 0.6), (0.7, 0.6)]) == "in")
+    check("eshik: o'ngdan chapga = chiqdi", direction(door, [(0.7, 0.6), (0.1, 0.6)]) == "out")
+    check("eshik: kirib qaytgan — hisoblanmaydi", direction(door, [(0.1, 0.6), (0.6, 0.6), (0.2, 0.6)]) is None)
+    check("eshik: chiziqdan tashqarida o'tgan — hisoblanmaydi", direction(door, [(0.1, 0.02), (0.8, 0.02)]) is None)
+    check("eshik: ostonada turib qolgan — hisoblanmaydi", direction(door, [(0.39, 0.6), (0.41, 0.6), (0.395, 0.6)]) is None)
+
+    _r.seed(3)
+    tracks = []
+    for k in range(12):
+        dx, dy = 0.30 + _r.uniform(-0.02, 0.02), 0.40
+        a = _m.radians(_r.uniform(20, 70))
+        pts = [(i * 0.2, dx + 0.4 * _m.cos(a) * i / 9, dy + 0.4 * _m.sin(a) * i / 9) for i in range(10)]
+        if k % 2:
+            pts = [(i * 0.2, x, y) for i, (_, x, y) in enumerate(reversed(pts))]
+        tracks.append(Track(pts=pts, boxes=[(0, 0, 0, 0)] * 10))
+    d = learn_door(tracks, 16 / 9)
+    check("SD o'rganish: eshik joyi topildi", d and abs(d["center"][0] - 0.30) < 0.03 and abs(d["center"][1] - 0.40) < 0.03,
+          str(d and d["center"]))
+    check("SD o'rganish: eshikdan sahnaga yurish = kirdi (taxmin)",
+          d and direction(d, [(0.30, 0.40), (0.55, 0.65)], d["aspect"]) == "in")
+    det = PersonDetector()
+    check("odam detektori yuklandi, bo'sh kadrda odam yo'q", det.detect(np.zeros((360, 640, 3), np.uint8)) == [])
+
+    # MPEG-TS: qayta kodlamasdan
+    enc = av.CodecContext.create("libx264", "w")
+    enc.width, enc.height, enc.pix_fmt = 320, 240, "yuv420p"
+    enc.time_base = Fraction(1, 15)
+    enc.options = {"preset": "ultrafast", "tune": "zerolatency", "x264-params": "keyint=15:repeat-headers=1"}
+    mux, out = TsMuxer(), b""
+    for i in range(30):
+        fr = av.VideoFrame.from_ndarray(np.full((240, 320, 3), i * 8, np.uint8), format="rgb24").reformat(format="yuv420p")
+        fr.pts = i
+        for pk in enc.encode(fr):
+            out += mux.feed(MediaFrame("video", bytes(pk), pk.is_keyframe, 1000 + i * 66))
+    tsf = os.path.join(_tf.gettempdir(), "kamera_test.ts")
+    open(tsf, "wb").write(out)
+    with av.open(tsf) as c:
+        n = sum(1 for _ in c.decode(video=0))
+    check("MPEG-TS ko'prigi: kadrlar qayta kodlanmasdan o'tdi", n >= 28 and out[:1] == b"\x47", f"{n} kadr")
+
+    # sozlamalar ombori (fayl)
+    f = os.path.join(_tf.gettempdir(), "kamera_test_admins.json")
+    if os.path.exists(f):
+        os.remove(f)
+    st = AdminStore([OWNER], None, f)
+    await st.init()
+    await st.set("door", door)
+    st2 = AdminStore([OWNER], None, f)
+    await st2.init()
+    check("eshik sozlamasi qayta ishga tushishda saqlanadi", st2.get("door") == door)
+
+    # kuzatuvchi (soxta Frigate)
+    class FakeFrigate:
+        def __init__(self):
+            self.evs = []
+
+        async def events(self, after, limit=100):
+            return self.evs
+
+        async def snapshot(self, eid):
+            return b"jpg"
+
+        async def close(self):
+            pass
+
+    ff, sent = FakeFrigate(), []
+
+    async def send(kind, ev, name, jpg):
+        sent.append((kind, name))
+
+    w = PresenceWatcher(ff, st, send)
+    now = time.time()
+    ev = lambda i, pts, name=None, end=True: {"id": f"e{i}", "start_time": now, "end_time": now if end else None,
+                                               "sub_label": [name, 0.95] if name else None,
+                                               "data": {"path_data": [[p, now] for p in pts], "box": None}}
+    ff.evs = [ev(0, [(0.1, 0.6), (0.7, 0.6)], "Ali")]           # ishga tushishdagi eski voqea — xabar yo'q
+    w.start()
+    await asyncio.sleep(0.3)
+    ff.evs = [ev(1, [(0.1, 0.6), (0.7, 0.6)], "Ali"), ev(2, [(0.7, 0.6), (0.1, 0.6)]),
+              ev(3, [(0.1, 0.6), (0.7, 0.6)], "Ali"), ev(4, [(0.1, 0.8), (0.2, 0.8)])]
+    await asyncio.sleep(2.5)
+    check("kuzatuvchi: eski voqealar haqida xabar bermaydi", ("in", "Ali") in sent and len(sent) == 2, str(sent))
+    check("kuzatuvchi: tanish kirdi + begona chiqdi, takror va eshikdan o'tmagan yo'q",
+          sent == [("in", "Ali"), ("out", None)], str(sent))
+    await st.set("door", {})
+    ff.evs = [ev(5, [(0.1, 0.6), (0.2, 0.6)], "Vali")]
+    await asyncio.sleep(2.5)
+    check("kuzatuvchi: eshik sozlanmagan bo'lsa 'ko'rindi'", sent[-1] == ("seen", "Vali"), str(sent[-1:]))
+    await w.stop()
+
+    # veb: Frigate oqimi va /api/door
+    os.environ.update({"BOT_TOKEN": TOKEN, "ALLOWED_USER_IDS": str(OWNER), "FAKE_CAMERA": "h264",
+                       "FRIGATE_TOKEN": "maxfiy-123"})
+    s = Settings.from_env()
+    hub = CameraHub(s)
+    client = TestClient(TestServer(build_app(s, hub, None, st)))
+    await client.start_server()
+    H = {"X-Init-Data": sign_init_data({"id": OWNER, "first_name": "Ega"}, TOKEN)}
+    try:
+        check("Frigate oqimi: tokensiz -> 403", (await client.get("/frigate/stream.ts")).status == 403)
+        r = await client.get("/frigate/stream.ts?token=maxfiy-123")
+        head = await asyncio.wait_for(r.content.read(188 * 20), 40)
+        check("Frigate oqimi: token bilan MPEG-TS keladi", r.status == 200 and head[:1] == b"\x47", f"{len(head)} bayt")
+        r.close()
+        check("/api/door: imzosiz -> 403", (await client.get("/api/door")).status == 403)
+        r = await client.post("/api/door", headers=H, json={"line": [[0.5, 0.2], [0.5, 0.9]], "inside": 1, "aspect": 1.5})
+        d = st.get("door")
+        check("/api/door: qo'lda chizilgan eshik saqlandi", r.status == 200 and d["line"][0] == [0.5, 0.2]
+              and d["confirmed"] and d["source"] == "manual")
+        r = await client.post("/api/door", headers=H, json={"line": [[0.5, 0.2], [0.5, 0.2]], "inside": 1})
+        check("/api/door: noto'g'ri chiziq rad etildi", r.status == 400)
+    finally:
+        os.environ.pop("FRIGATE_TOKEN", None)
+        await client.close()
+        hub.close()
+
+
 if __name__ == "__main__":
-    only = sys.argv[1:] or ["unit", "proto", "h264", "hevc", "web"]
+    only = sys.argv[1:] or ["unit", "proto", "h264", "hevc", "web", "presence"]
     "unit" in only and unit()
     "proto" in only and protocol_tests()
     "h264" in only and stream_tests("h264")
     "hevc" in only and stream_tests("hevc")
     "web" in only and asyncio.run(web_tests())
+    "presence" in only and asyncio.run(presence_tests())
     bad = [n for n, ok in results if not ok]
     print(f"\nNATIJA: {len(results) - len(bad)}/{len(results)} o'tdi")
     for n in bad:

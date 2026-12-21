@@ -21,6 +21,7 @@ from aiohttp import WSMsgType, web
 
 from v380cam.session import Recording
 
+from . import restream
 from .sd import SDService
 from .tg_auth import verify_init_data
 
@@ -131,12 +132,39 @@ def build_app(settings, hub, notifier, store=None) -> web.Application:
     app.router.add_get("/", index)
     app.router.add_get("/healthz", healthz)
     app.router.add_get("/api/status", status)
+    async def door_get(request):
+        auth_req(request)
+        return web.json_response({"ok": True, "door": (store.get("door") if store else None) or None})
+
+    async def door_set(request):
+        auth_req(request)
+        if store is None:
+            return web.json_response({"ok": False, "error": "saqlash imkoni yo'q"}, status=500)
+        d = await request.json()
+        if d.get("clear"):
+            await store.set("door", {})
+            return web.json_response({"ok": True})
+        try:
+            line = [[min(1.0, max(0.0, float(v))) for v in p[:2]] for p in d["line"][:2]]
+            inside = 1 if int(d.get("inside", 1)) > 0 else -1
+            aspect = float(d.get("aspect") or 1.0)
+            if len(line) != 2 or line[0] == line[1]:
+                raise ValueError
+        except (KeyError, TypeError, ValueError):
+            return web.json_response({"ok": False, "error": "chiziq noto'g'ri"}, status=400)
+        await store.set("door", {"line": line, "inside": inside, "aspect": round(aspect, 4), "source": "manual",
+                                 "confirmed": True, "wrong": 0})
+        return web.json_response({"ok": True})
+
+    app.router.add_get("/api/door", door_get)
+    app.router.add_post("/api/door", door_set)
     app.router.add_get("/api/recordings", recordings)
     app.router.add_post("/api/snapshot", snapshot)
     app.router.add_post("/api/clip", clip)
     app.router.add_post("/api/sd_clip", sd_clip)
     app.router.add_get("/ws", ws_handler)
     app.router.add_static("/static/", STATIC)
+    restream.add_routes(app, settings, hub)
     return app
 
 

@@ -9,3 +9,6 @@ logs/
 *.h264
 *.h265
 *.bin
+admins.json
+admins.json.tmp
+srv.log

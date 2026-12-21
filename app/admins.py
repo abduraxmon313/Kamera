@@ -22,6 +22,7 @@ class AdminStore:
         self._pool = None
         self._admins = {}      # user_id -> name
         self._pending = {}     # user_id -> name
+        self._kv = {}          # boshqa sozlamalar (eshik chizig'i va h.k.), JSON qiymatlar
         self._lock = asyncio.Lock()
 
     async def init(self):
@@ -40,6 +41,13 @@ class AdminStore:
                         self._admins[int(r["user_id"])] = r["name"] or ""
                     for r in await c.fetch("SELECT user_id, name FROM admin_requests"):
                         self._pending[int(r["user_id"])] = r["name"] or ""
+                    await c.execute("CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL, "
+                                    "updated_at TIMESTAMPTZ DEFAULT now())")
+                    for r in await c.fetch("SELECT key, value FROM kv"):
+                        try:
+                            self._kv[r["key"]] = json.loads(r["value"])
+                        except ValueError:
+                            pass
                 log.info("admin ombori: Postgres (%d admin, %d so'rov)", len(self._admins), len(self._pending))
                 return
             except Exception as e:
@@ -67,6 +75,23 @@ class AdminStore:
 
     def admins(self) -> dict:
         return dict(self._admins)
+
+    def all_admin_ids(self):
+        """Xabar oladiganlar: asosiy adminlar + tasdiqlangan adminlar."""
+        return sorted(self.seed | set(self._admins))
+
+    def get(self, key, default=None):
+        return self._kv.get(key, default)
+
+    async def set(self, key, value):
+        async with self._lock:
+            self._kv[key] = value
+            if self._pool:
+                await self._pool.execute(
+                    "INSERT INTO kv(key, value) VALUES($1, $2) ON CONFLICT (key) "
+                    "DO UPDATE SET value = $2, updated_at = now()", key, json.dumps(value, ensure_ascii=False))
+            else:
+                self._save_file()
 
     # ---- yozish ----
     async def add_pending(self, uid, name) -> bool:
@@ -129,6 +154,7 @@ class AdminStore:
                 d = json.load(f)
             self._admins = {int(k): v for k, v in d.get("admins", {}).items()}
             self._pending = {int(k): v for k, v in d.get("pending", {}).items()}
+            self._kv = d.get("kv", {})
         except FileNotFoundError:
             pass
         except Exception as e:
@@ -138,7 +164,7 @@ class AdminStore:
         try:
             tmp = self.file_path + ".tmp"
             with open(tmp, "w", encoding="utf-8") as f:
-                json.dump({"admins": self._admins, "pending": self._pending}, f, ensure_ascii=False)
+                json.dump({"admins": self._admins, "pending": self._pending, "kv": self._kv}, f, ensure_ascii=False)
             os.replace(tmp, self.file_path)
         except Exception as e:
             log.warning("admin faylini saqlab bo'lmadi: %s", e)

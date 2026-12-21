@@ -233,6 +233,21 @@
   .toast .i { width: 18px; height: 18px; }
   .toast.ok .i { color: #3FB97F; } .toast.err .i { color: #F2817B; } .toast.info .i { color: #2CC4E4; }
 
+  /* ---- eshik chizish ---- */
+  .doorsvg { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 3; cursor: crosshair; touch-action: none; }
+  .stage.editing .vbtns, .stage.editing .chips, .stage.editing #zoom-chip { display: none; }
+  .doorbar { margin-top: 10px; padding: 14px 16px; display: grid; gap: 12px; }
+  .doorbar .step { display: flex; gap: 10px; align-items: flex-start; font-weight: 500; }
+  .doorbar .step .n { width: 24px; height: 24px; border-radius: 50%; background: var(--brand); color: var(--on-brand);
+    display: grid; place-items: center; font-size: 12px; font-weight: 700; flex: none; }
+  .doorbar .grid3 { display: grid; grid-template-columns: 1fr 1fr 1.4fr; gap: 8px; }
+  .doorbar .btn { height: 44px; font-size: 14px; padding: 0 10px; }
+  .setrow { display: flex; align-items: center; gap: 12px; padding: 12px 12px 12px 16px; }
+  .setrow .ic { width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; flex: none;
+    background: color-mix(in srgb, var(--success) 14%, transparent); color: var(--success); }
+  .setrow .tx { flex: 1; min-width: 0; } .setrow .tx b { display: block; font-weight: 600; }
+  .setrow .tx small { color: var(--ink2); font-size: 13px; }
+  .setrow .btn { height: 40px; font-size: 14px; padding: 0 14px; }
   @media (max-width: 370px) { .ctl { grid-template-columns: 1fr; justify-items: center; } .talk { width: 100%; min-height: 120px; } }
   @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 </style>
@@ -252,6 +267,7 @@
       <img id="frame" alt="">
       <canvas id="cv" class="hidden"></canvas>
     </div>
+    <svg class="doorsvg hidden" id="door-svg"></svg>
     <div class="loader" id="loader"><div class="spin"></div><div>Kameraga ulanmoqda<small>4G kamera 5–20 soniyada javob beradi</small></div></div>
     <div class="chips">
       <span class="chip glass" id="st-chip"><span class="spin"></span><span id="st-tx">Ulanmoqda</span></span>
@@ -261,6 +277,15 @@
     <div class="vbtns">
       <button class="vbtn glass" id="sound" aria-label="Ovoz"><svg class="i" data-i="volX"></svg></button>
       <button class="vbtn glass" id="fs" aria-label="To'liq ekran"><svg class="i" data-i="max"></svg></button>
+    </div>
+  </div>
+
+  <div class="card doorbar hidden" id="door-bar">
+    <div class="step"><span class="n" id="door-n">1</span><span id="door-hint">Eshik ostonasining bir chetini bosing</span></div>
+    <div class="grid3">
+      <button class="btn ghost" id="door-cancel">Bekor</button>
+      <button class="btn ghost" id="door-reset">Qaytadan</button>
+      <button class="btn primary" id="door-save" disabled>Saqlash</button>
     </div>
   </div>
 
@@ -309,6 +334,13 @@
       <button class="btn tonal" id="clip"><svg class="i" data-i="vid"></svg>30 s video</button>
     </div>
     <div class="caption hint">Rasm va video Telegram chatga yuboriladi</div>
+
+    <div class="sec">Kirish-chiqishni kuzatish</div>
+    <div class="card setrow">
+      <div class="ic"><svg class="i" data-i="door"></svg></div>
+      <div class="tx"><b>Eshik chizig'i</b><small id="door-st">Yuklanmoqda…</small></div>
+      <button class="btn tonal" id="door-edit">Chizish</button>
+    </div>
   </section>
 
   <!-- ===================== YOZUVLAR (SD-karta) ===================== -->
@@ -397,6 +429,7 @@ const ICONS = {
   off: '<path d="M12 20h.01"/><path d="M8.5 16.43a5 5 0 0 1 7 0"/><path d="M5 12.86a10 10 0 0 1 5.17-2.69"/><path d="M19 12.86a10 10 0 0 0-2-1.52"/><path d="M2 8.82a15 15 0 0 1 4.18-2.64"/><path d="M22 8.82a15 15 0 0 0-11.29-3.76"/><path d="m2 2 20 20"/>',
   lock: '<rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
   x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+  door: '<path d="M13 4h3a2 2 0 0 1 2 2v14"/><path d="M2 20h3"/><path d="M13 20h9"/><path d="M10 12v.01"/><path d="M13 4.56v16.16a1 1 0 0 1-1.24.97L5 20V5.56a2 2 0 0 1 1.52-1.94l4-1A2 2 0 0 1 13 4.56Z"/>',
 };
 const svg = (n, cls = "i") => `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ""}</svg>`;
 function setIcon(el, n) { el.setAttribute("viewBox", "0 0 24 24"); el.setAttribute("aria-hidden", "true"); el.innerHTML = ICONS[n] || ""; }
@@ -944,7 +977,7 @@ function resetZoom() { zs = 1; zx = 0; zy = 0; applyZoom(); }
 function zoomAt(px, py, ns) { const k = ns / zs; zx = px - (px - zx) * k; zy = py - (py - zy) * k; zs = ns; applyZoom(); }
 $("zoom-chip").onclick = (e) => { e.stopPropagation(); resetZoom(); };
 stage.addEventListener("pointerdown", (e) => {
-  if (e.target.closest("button")) return;
+  if (e.target.closest("button") || doorEdit) return;
   stage.setPointerCapture(e.pointerId);
   const r = stage.getBoundingClientRect();
   pts.set(e.pointerId, { x: e.clientX - r.left, y: e.clientY - r.top });
@@ -984,6 +1017,83 @@ document.addEventListener("visibilitychange", () => {      // ilova orqa fonga o
     jb.off = jb.q.length ? performance.now() - jb.q[0].ts + jb.delay : null;
   }
 });
+// ============================================================== eshik chizig'i (kirdi/chiqdi uchun)
+let doorEdit = false, doorPts = [], doorInside = 0, doorSaved = null;
+const dsvg = $("door-svg");
+async function loadDoor() {
+  const r = await api("/api/door");
+  doorSaved = r.ok && r.door && r.door.line ? r.door : null;
+  $("door-st").textContent = doorSaved ? (doorSaved.confirmed ? "Sozlangan ✓ — kirdi/chiqdi xabar qilinadi" : "Taxminiy — botda tasdiqlang")
+                                       : "Sozlanmagan — botda /eshik yoki shu yerda chizing";
+  $("door-edit").textContent = doorSaved ? "O'zgartirish" : "Chizish";
+}
+function doorDraw() {
+  const w = stage.clientWidth, h = stage.clientHeight;
+  dsvg.setAttribute("viewBox", `0 0 ${w} ${h}`);
+  const P = (p) => [p[0] * w, p[1] * h];
+  let html = "";
+  const pts = doorPts.length ? doorPts : (doorSaved ? doorSaved.line : []);
+  const ghost = !doorPts.length && doorSaved;
+  if (pts.length === 2) {
+    const [a, b] = pts.map(P);
+    html += `<line x1="${a[0]}" y1="${a[1]}" x2="${b[0]}" y2="${b[1]}" stroke="#000" stroke-opacity=".6" stroke-width="9" stroke-linecap="round"/>
+             <line x1="${a[0]}" y1="${a[1]}" x2="${b[0]}" y2="${b[1]}" stroke="#24C42C" stroke-width="5" stroke-linecap="round" ${ghost ? 'stroke-dasharray="10 8"' : ""}/>`;
+    const ins = ghost ? doorSaved.inside : doorInside;
+    if (ins) {
+      const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2, dx = b[0] - a[0], dy = b[1] - a[1], ln = Math.hypot(dx, dy) || 1;
+      const nx = -dy / ln * ins, ny = dx / ln * ins, L = Math.max(40, Math.min(w, h) * 0.22);
+      const tx = mx + nx * L, ty = my + ny * L, hx = nx * 14, hy = ny * 14;
+      html += `<line x1="${mx}" y1="${my}" x2="${tx}" y2="${ty}" stroke="#24C42C" stroke-width="5" stroke-linecap="round"/>
+               <path d="M${tx + hx},${ty + hy} L${tx - hy * .8},${ty + hx * .8} L${tx + hy * .8},${ty - hx * .8} Z" fill="#24C42C"/>
+               <text x="${tx + nx * 26}" y="${ty + ny * 26 + 5}" text-anchor="middle" font-family="Inter,sans-serif" font-size="14" font-weight="700"
+                 fill="#fff" stroke="#000" stroke-width="3" paint-order="stroke">Uy ichkarisi</text>`;
+    }
+  }
+  for (const p of doorPts) { const [x, y] = P(p); html += `<circle cx="${x}" cy="${y}" r="9" fill="#24C42C" stroke="#fff" stroke-width="3"/>`; }
+  dsvg.innerHTML = html;
+}
+function doorStep() {
+  const n = doorPts.length < 2 ? doorPts.length + 1 : (doorInside ? 4 : 3);
+  $("door-n").textContent = Math.min(n, 3);
+  $("door-hint").textContent = n === 1 ? "Eshik ostonasining bir chetini bosing"
+    : n === 2 ? "Endi ostonaning ikkinchi chetini bosing"
+    : n === 3 ? "Uy ichkarisi qaysi tomonda? O'sha tomonni bosing"
+    : "Tayyor. Strelka uy ichkarisini ko'rsatsa — Saqlang";
+  $("door-save").disabled = n !== 4;
+  doorDraw();
+}
+function doorOpen() {
+  if (playing) { backToLive(); setView("live"); }
+  if (lens !== "both") { lens = "both"; segSet($("lens"), "both"); applyLens(); }
+  resetZoom(); doorEdit = true; doorPts = []; doorInside = 0;
+  stage.classList.add("editing"); dsvg.classList.remove("hidden"); $("door-bar").classList.remove("hidden");
+  stage.scrollIntoView({ behavior: "smooth", block: "start" }); doorStep();
+}
+function doorClose() {
+  doorEdit = false; stage.classList.remove("editing"); dsvg.classList.add("hidden"); $("door-bar").classList.add("hidden");
+}
+dsvg.addEventListener("pointerdown", (e) => {
+  e.preventDefault(); const r = stage.getBoundingClientRect();
+  const p = [Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))];
+  haptic();
+  if (doorPts.length < 2) doorPts.push(p);
+  else {
+    const [[x1, y1], [x2, y2]] = doorPts, c = (x2 - x1) * (p[1] - y1) - (y2 - y1) * (p[0] - x1);
+    doorInside = c > 0 ? 1 : -1;                       // serverdagi doorgeo.signed_dist bilan bir xil ishora
+  }
+  doorStep();
+});
+$("door-edit").onclick = () => { haptic(); doorOpen(); };
+$("door-cancel").onclick = () => doorClose();
+$("door-reset").onclick = () => { doorPts = []; doorInside = 0; doorStep(); };
+$("door-save").onclick = async () => {
+  const r = await api("/api/door", { line: doorPts, inside: doorInside, aspect: srcW && srcH ? srcW / srcH : 1 });
+  if (r.ok) { toast("Eshik saqlandi — endi kim kirsa/chiqsa xabar beraman", "ok"); doorClose(); loadDoor(); }
+  else toast(r.error || "Saqlanmadi", "err");
+};
+window.addEventListener("resize", () => doorEdit && doorDraw());
+loadDoor().then(() => { if (new URLSearchParams(location.search).get("door") === "1") doorOpen(); });
+
 dayLabel();
 setStatus("wait", "Ulanmoqda");
 connect();

@@ -1,0 +1,168 @@
+"""Bot: kirdi/chiqdi xabarlari, "Bu kim?" bilan yuz o'rgatish, video, yo'nalishni tuzatish."""
+
+import logging
+import re
+import time
+
+from aiogram import F
+from aiogram.filters import Command
+from aiogram.types import (BufferedInputFile, CallbackQuery, ForceReply, InlineKeyboardButton,
+                           InlineKeyboardMarkup, Message)
+
+from .presence import Frigate, PresenceWatcher, caption, fmt_time
+
+log = logging.getLogger("presence.bot")
+NAME_RE = re.compile(r"^[\w ʻʼ'‘’\-]{1,30}$", re.UNICODE)
+
+
+class PresenceBot:
+    def __init__(self, bot, store, settings):
+        self.bot, self.store = bot, store
+        self.frigate = Frigate(settings.frigate_url)
+        self.watcher = PresenceWatcher(self.frigate, store, self.send)
+        self.ask_name = {}       # chat_id -> {"eid":..., "t":...}
+        self.ask_photo = {}      # chat_id -> {"name":..., "eid":..., "t":...}
+
+    # ---------------------------------------------------------------- xabar yuborish
+    def _kb(self, kind, eid, name):
+        rows = [[InlineKeyboardButton(text="✏️ Bu boshqa odam" if name else "👤 Bu kim?", callback_data=f"who:{eid}"),
+                 InlineKeyboardButton(text="🎥 Video", callback_data=f"vid:{eid}")]]
+        if kind in ("in", "out"):
+            rows.append([InlineKeyboardButton(text="↔️ Yo'nalish noto'g'ri", callback_data=f"dir:{eid}:{kind}")])
+        return InlineKeyboardMarkup(inline_keyboard=rows)
+
+    async def send(self, kind, ev, name, jpg):
+        text = caption(kind, name, ev.get("start_time") or time.time())
+        kb = self._kb(kind, ev["id"], name)
+        for uid in self.store.all_admin_ids():
+            try:
+                if jpg:
+                    await self.bot.send_photo(uid, BufferedInputFile(jpg, "kamera.jpg"), caption=text,
+                                              parse_mode="HTML", reply_markup=kb)
+                else:
+                    await self.bot.send_message(uid, text, parse_mode="HTML", reply_markup=kb)
+            except Exception as e:
+                log.warning("xabar yuborilmadi (%s): %s", uid, e)
+
+    # ---------------------------------------------------------------- ishlovchilar
+    def register(self, dp, admin_filter):
+        @dp.callback_query(F.data.startswith("who:"), admin_filter)
+        async def who(cb: CallbackQuery):
+            eid = cb.data.split(":", 1)[1]
+            self.ask_name[cb.message.chat.id] = {"eid": eid, "t": time.time()}
+            await cb.answer()
+            await cb.message.answer("Bu odam kim? Ismini yozing (masalan: <b>Ali</b>).\n"
+                                    "Bekor qilish: /bekor", parse_mode="HTML",
+                                    reply_markup=ForceReply(input_field_placeholder="Ism"))
+
+        @dp.message(Command("bekor"), admin_filter)
+        async def cancel(m: Message):
+            self.ask_name.pop(m.chat.id, None)
+            self.ask_photo.pop(m.chat.id, None)
+            await m.answer("Bekor qilindi.")
+
+        @dp.message(F.text & ~F.text.startswith("/"), admin_filter,
+                    lambda m: m.chat.id in self.ask_name and time.time() - self.ask_name[m.chat.id]["t"] < 900)
+        async def got_name(m: Message):
+            req = self.ask_name.pop(m.chat.id)
+            name = " ".join(m.text.split()).strip()
+            if not NAME_RE.match(name):
+                self.ask_name[m.chat.id] = req
+                await m.answer("Ism faqat harf va raqamlardan iborat bo'lsin (30 belgigacha). Qayta yozing:")
+                return
+            wait = await m.answer(f"⏳ {name} yuzini o'rganyapman…")
+            try:
+                ok = await self.frigate.train_from_event(name, req["eid"])
+            except Exception as e:
+                log.warning("o'rgatish xatosi: %s", e)
+                ok = False
+            if ok:
+                await self.frigate.set_sub_label(req["eid"], name)
+                await wait.edit_text(f"✅ Eslab qoldim: endi <b>{name}</b> taniladi.\n"
+                                     "Aniqroq bo'lishi uchun uning yuzi aniq ko'ringan 2–3 ta rasmini ham "
+                                     f"yuborsangiz bo'ladi: /yuz {name}", parse_mode="HTML")
+            else:
+                self.ask_photo[m.chat.id] = {"name": name, "eid": req["eid"], "t": time.time()}
+                await wait.edit_text(f"Bu kadrda yuz aniq ko'rinmadi. <b>{name}</b>ning yuzi aniq ko'ringan "
+                                     "rasmini shu yerga yuboring.", parse_mode="HTML")
+
+        @dp.message(Command("yuz"), admin_filter)
+        async def add_face_cmd(m: Message):
+            name = " ".join((m.text or "").split()[1:]).strip()
+            if not NAME_RE.match(name or ""):
+                await m.answer("Foydalanish: /yuz Ism — keyin shu odamning yuzi aniq ko'ringan rasmini yuboring.")
+                return
+            self.ask_photo[m.chat.id] = {"name": name, "eid": None, "t": time.time()}
+            await m.answer(f"<b>{name}</b>ning yuzi aniq ko'ringan rasmini yuboring (bir nechtasini ketma-ket "
+                           "yuborsangiz ham bo'ladi). Tugatish: /bekor", parse_mode="HTML")
+
+        @dp.message(F.photo, admin_filter,
+                    lambda m: m.chat.id in self.ask_photo and time.time() - self.ask_photo[m.chat.id]["t"] < 1800)
+        async def got_photo(m: Message):
+            req = self.ask_photo[m.chat.id]
+            req["t"] = time.time()
+            f = await self.bot.download(m.photo[-1])
+            if await self.frigate.register_image(req["name"], f.read()):
+                if req.get("eid"):
+                    await self.frigate.set_sub_label(req["eid"], req["name"])
+                await m.answer(f"✅ {req['name']} uchun rasm qo'shildi. Yana yuborishingiz mumkin yoki /bekor.")
+            else:
+                await m.answer("Bu rasmda yuz topilmadi. Yuz kattaroq va aniqroq ko'rinadigan rasm yuboring.")
+
+        @dp.callback_query(F.data.startswith("vid:"), admin_filter)
+        async def video(cb: CallbackQuery):
+            eid = cb.data.split(":", 1)[1]
+            await cb.answer("Video tayyorlanmoqda…")
+            data = await self.frigate.clip(eid, wait=40)
+            if not data:
+                await cb.message.answer("Bu voqea videosi hali tayyor emas yoki saqlanmagan.")
+                return
+            if len(data) > 49 * 1024 * 1024:
+                await cb.message.answer("Video juda katta (50 MB dan ortiq).")
+                return
+            await self.bot.send_video(cb.message.chat.id, BufferedInputFile(data, "voqea.mp4"),
+                                      supports_streaming=True)
+
+        @dp.callback_query(F.data.startswith("dir:"), admin_filter)
+        async def wrong_dir(cb: CallbackQuery):
+            _, eid, kind = cb.data.split(":", 2)
+            door = dict(self.store.get("door") or {})
+            if not door.get("line"):
+                await cb.answer("Eshik hali sozlanmagan", show_alert=True)
+                return
+            door["wrong"] = int(door.get("wrong", 0)) + 1
+            flipped = False
+            if not door.get("confirmed") or door["wrong"] >= 2:   # tasdiqlangan bo'lsa — 2 ta shikoyatdan keyin
+                door["inside"] = -int(door.get("inside", 1))
+                door["wrong"], door["confirmed"] = 0, False
+                flipped = True
+            await self.store.set("door", door)
+            if flipped:
+                await cb.answer("Yo'nalish almashtirildi", show_alert=False)
+                await cb.message.answer("↔️ Tushundim, kirish va chiqish yo'nalishini almashtirdim. "
+                                        "Keyingi xabarlar shunga ko'ra keladi.")
+            else:
+                await cb.answer("Qayd etildi. Yana bir marta noto'g'ri bo'lsa, yo'nalishni almashtiraman.",
+                                show_alert=True)
+
+        @dp.message(Command("odamlar"), admin_filter)
+        async def people(m: Message):
+            try:
+                faces = await self.frigate.faces()
+            except Exception:
+                await m.answer("Frigate bilan aloqa yo'q.")
+                return
+            names = sorted(k for k in faces if k != "train")
+            pres = self.store.get("presence", {})
+            if not names:
+                await m.answer("Hali hech kim tanishtirilmagan. Begona odam haqidagi xabarda "
+                               "«👤 Bu kim?» tugmasini bosing yoki /yuz Ism buyrug'idan foydalaning.")
+                return
+            lines = ["<b>Tanish odamlar</b>"]
+            for n in names:
+                p = pres.get(n)
+                where = ""
+                if p:
+                    where = (" — 🏠 uyda" if p["state"] == "in" else " — 🚶 tashqarida") + f" ({fmt_time(p['at'])} dan)"
+                lines.append(f"• {n} ({len(faces[n])} rasm){where}")
+            await m.answer("\n".join(lines), parse_mode="HTML")

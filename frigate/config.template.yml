@@ -1,0 +1,89 @@
+# Frigate — Kamera boti uchun (Railway). Kamera videosi Kamera servisidan ichki tarmoq orqali
+# keladi: {FRIGATE_KAMERA_URL} = http://<kamera-servisi>.railway.internal:8080/frigate/stream.ts?token=...
+mqtt:
+  enabled: false
+
+telemetry:
+  version_check: false
+
+tls:
+  enabled: false            # Railway o'zi HTTPS beradi
+
+networking:
+  ipv6:
+    enabled: __IPV6__       # start.sh: konteynerda IPv6 bo'lsa true (Railway ichki tarmog'i IPv6)
+
+auth:
+  enabled: true             # veb-interfeys (8971) parol bilan; birinchi ishga tushishda parol logga yoziladi
+
+database:
+  path: /media/frigate/frigate.db
+
+detectors:
+  ov:
+    type: openvino
+    device: CPU
+
+model:
+  width: 300
+  height: 300
+  input_tensor: nhwc
+  input_pixel_format: bgr
+  path: /openvino-model/ssdlite_mobilenet_v2.xml
+  labelmap_path: /openvino-model/coco_91cl_bkgr.txt
+
+go2rtc:
+  streams:
+    kamera:
+      - "ffmpeg:{FRIGATE_KAMERA_URL}#video=copy"
+
+face_recognition:
+  enabled: true
+  model_size: small         # protsessorda ishlaydi (GPU shart emas)
+  min_area: 500
+
+objects:
+  track:
+    - person
+  filters:
+    person:
+      min_score: 0.5
+      threshold: 0.7
+
+snapshots:
+  enabled: true
+  bounding_box: true
+  retain:
+    default: 14
+
+record:
+  enabled: true
+  retain:
+    days: 2
+    mode: motion
+  alerts:
+    retain:
+      days: 14
+  detections:
+    retain:
+      days: 14
+
+cameras:
+  kamera:
+    ffmpeg:
+      inputs:
+        - path: rtsp://127.0.0.1:8554/kamera
+          input_args: preset-rtsp-restream
+          roles:
+            - detect
+            - record
+    detect:
+      enabled: true
+      fps: 5
+      width: __DETECT_W__     # start.sh DETECT_WIDTH/DETECT_HEIGHT dan qo'yadi (standart 960x1080:
+      height: __DETECT_H__    # ikki linzali 1920x2160 kameraning yarmi, nisbat buzilmaydi)
+    review:
+      alerts:
+        labels:
+          - person
+
