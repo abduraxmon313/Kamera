@@ -58,7 +58,7 @@ Botga `/holat` yozing — oxirgi xato yoziladi:
 |---|---|
 | `Kamera paroli noto'g'ri` | V380 Pro → DOM → Settings → Password dagi parolni `V380_PASSWORD` ga yozing |
 | `Kamera ID raqami noto'g'ri` | `V380_DEVICE_ID` ni tekshiring |
-| `kamera oflayn` | Kamerada 4G internet bormi? V380 Pro'da ko'rinyaptimi? |
+| `kamera oflayn yoki parol noto'g'ri` | V380 bulut relay'i noto'g'ri parolni ham shu kod (1002) bilan qaytaradi. Avval V380 Pro → kamera ⚙ → Password → **Change Device Password** orqali yangi parol (15 belgigacha) qo'yib, uni `V380_PASSWORD` ga yozing. Shundan keyin ham chiqsa — kamerada 4G internet bormi, V380 Pro'da onlaynmi? |
 | `dispatch xatosi` / `relay topilmadi` | Server V380 bulutiga chiqa olmayapti |
 | `SD qidiruv rad etildi` | Kamerada SD-karta yo'q yoki formatlanmagan |
 

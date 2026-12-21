@@ -319,7 +319,7 @@ class V380Session:
         if code == 1018:
             raise CredentialError("Kamera ID raqami noto'g'ri")
         if code == 1002:
-            raise OfflineError("kamera oflayn (bulut unga yetolmayapti)")
+            raise OfflineError("kamera oflayn yoki parol noto'g'ri (relay kodi 1002)")
         if code != 1001 or len(resp) < 23:
             raise V380Error(f"login xatosi (kod {code})")
         self.device_version = resp[12]
