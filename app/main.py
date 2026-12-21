@@ -9,6 +9,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from aiohttp import web  # noqa: E402
 
+from app.admins import AdminStore  # noqa: E402
 from app.bot import build_bot  # noqa: E402
 from app.hub import CameraHub  # noqa: E402
 from app.settings import Settings  # noqa: E402
@@ -23,8 +24,10 @@ async def main():
     logging.info("ishga tushdi: mode=%s, url=%s, demo=%s, ruxsatli foydalanuvchilar=%d",
                  s.stream_mode, s.public_url or "-", s.fake_camera or "yo'q", len(s.allowed_users))
     hub = CameraHub(s)
-    bot, dp, notifier = build_bot(s, hub)
-    runner = web.AppRunner(build_app(s, hub, notifier))
+    store = AdminStore(s.allowed_users, s.db_url)
+    await store.init()
+    bot, dp, notifier = build_bot(s, hub, store)
+    runner = web.AppRunner(build_app(s, hub, notifier, store))
     await runner.setup()
     await web.TCPSite(runner, "0.0.0.0", s.port).start()
     logging.info("veb-server: port %d", s.port)
@@ -34,6 +37,7 @@ async def main():
     finally:
         watcher.cancel()
         hub.close()
+        await store.close()
         await runner.cleanup()
         await bot.session.close()
 

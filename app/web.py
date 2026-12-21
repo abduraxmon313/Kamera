@@ -26,14 +26,19 @@ STATIC = os.path.join(os.path.dirname(__file__), "static")
 JPEG, PCM, VID = b"\x01", b"\x02", b"\x03"    # 0x03 = xom H.264 kadr (WebCodecs)
 
 
-def build_app(settings, hub, notifier) -> web.Application:
+def build_app(settings, hub, notifier, store=None) -> web.Application:
     app = web.Application()
     sd = SDService(hub)
     app["sd"] = sd
 
+    def _is_allowed(uid):
+        if store is not None:
+            return store.is_admin(uid)
+        return uid in settings.allowed_users
+
     def auth(init_data: str):
         user = verify_init_data(init_data, settings.bot_token)
-        if not user or user.get("id") not in settings.allowed_users:
+        if not user or not _is_allowed(user.get("id")):
             return None
         return user
 

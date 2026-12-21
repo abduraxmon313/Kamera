@@ -4,5 +4,6 @@ opencv-python-headless>=4.8   # JPEG, rasm bilan ishlash (serverda oynasiz versi
 numpy>=1.24
 aiohttp>=3.9                  # mini app veb-serveri
 aiogram>=3.13,<4              # Telegram bot
+asyncpg>=0.29                 # Postgres (adminlar ro'yxati) — DATABASE_URL bo'lsa
 python-dotenv>=1.0            # lokal .env
 keyring>=24.0                 # Windows'da parolni xavfsiz saqlash (tools/)

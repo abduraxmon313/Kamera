@@ -5,8 +5,8 @@ import logging
 import os
 
 from aiogram import Bot, Dispatcher, F
-from aiogram.filters import Command, CommandObject
-from aiogram.types import (BufferedInputFile, FSInputFile, InlineKeyboardButton,
+from aiogram.filters import BaseFilter, Command, CommandObject
+from aiogram.types import (BufferedInputFile, CallbackQuery, FSInputFile, InlineKeyboardButton,
                            InlineKeyboardMarkup, MenuButtonWebApp, Message, WebAppInfo)
 
 log = logging.getLogger("bot")
@@ -64,17 +64,44 @@ class Notifier:
                 os.remove(path)
 
 
-def build_bot(settings, hub):
+class IsAdmin(BaseFilter):
+    def __init__(self, store):
+        self.store = store
+
+    async def __call__(self, event) -> bool:
+        return bool(event.from_user) and self.store.is_admin(event.from_user.id)
+
+
+def build_bot(settings, hub, store):
     bot = Bot(settings.bot_token)
     dp = Dispatcher()
     notifier = Notifier(bot, hub)
-    allowed = F.from_user.id.in_(settings.allowed_users)
+    allowed = IsAdmin(store)
 
     def webapp_kb():
         if not settings.public_url:
             return None
         return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(
             text="📹 Kamerani ochish", web_app=WebAppInfo(url=settings.public_url + "/"))]])
+
+    def request_kb():
+        return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(
+            text="🙋 Adminlikni so'rash", callback_data="req_admin")]])
+
+    async def notify_owners_request(user):
+        uid = user.id
+        name = (user.full_name or "").strip() or str(uid)
+        uname = f" (@{user.username})" if user.username else ""
+        kb = InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text="✅ Tasdiqlash", callback_data=f"adm_ok:{uid}"),
+            InlineKeyboardButton(text="❌ Rad etish", callback_data=f"adm_no:{uid}")]])
+        text = (f"🙋 <b>Adminlik so'rovi</b>\n\n{name}{uname}\nID: <code>{uid}</code>\n\n"
+                "Tasdiqlasangiz, u ham botdan va kameradan foydalana oladi.")
+        for oid in store.owner_ids():
+            try:
+                await bot.send_message(oid, text, reply_markup=kb, parse_mode="HTML")
+            except Exception as e:
+                log.warning("egaga xabar yuborilmadi (%s): %s", oid, e)
 
     @dp.message(Command("id"))
     async def my_id(m: Message):
@@ -93,6 +120,62 @@ def build_bot(settings, hub):
         if kb is None:
             text += "\n\n⚠️ PUBLIC_URL topilmadi: Railway'da Networking > Generate Domain qiling."
         await m.answer(text, reply_markup=kb)
+
+    @dp.message(Command("start"))
+    async def start_guest(m: Message):
+        if store.is_pending(m.from_user.id):
+            await m.answer("⏳ So'rovingiz yuborilgan. Admin tasdiqlashini kuting.")
+        else:
+            await m.answer("Salom! Bu DOM kamerasi boti.\n\nU yopiq — faqat adminlar foydalana oladi. "
+                           "Adminlik so'rasangiz, asosiy adminga xabar boradi va u tasdiqlashi mumkin.",
+                           reply_markup=request_kb())
+
+    @dp.callback_query(F.data == "req_admin")
+    async def req_admin(cb: CallbackQuery):
+        u = cb.from_user
+        if store.is_admin(u.id):
+            await cb.answer("Siz allaqachon adminsiz ✅", show_alert=True)
+            return
+        if store.is_pending(u.id):
+            await cb.answer("So'rovingiz allaqachon yuborilgan ⏳", show_alert=True)
+            return
+        await store.add_pending(u.id, (u.full_name or "").strip() or str(u.id))
+        await notify_owners_request(u)
+        try:
+            await cb.message.edit_text("✅ So'rov yuborildi. Admin tasdiqlashini kuting.")
+        except Exception:
+            pass
+        await cb.answer("So'rov yuborildi")
+
+    @dp.callback_query(F.data.startswith("adm_ok:"))
+    async def adm_ok(cb: CallbackQuery):
+        if not store.is_owner(cb.from_user.id):
+            await cb.answer("Faqat asosiy admin tasdiqlaydi", show_alert=True)
+            return
+        uid = int(cb.data.split(":")[1])
+        name = await store.approve(uid, by=cb.from_user.id)
+        await cb.message.edit_text(f"✅ Tasdiqlandi: {name or uid} (ID {uid}) endi admin.")
+        try:
+            await bot.send_message(uid, "✅ Adminlik tasdiqlandi! Endi botdan va kameradan foydalana olasiz.",
+                                   reply_markup=webapp_kb())
+            await bot.send_message(uid, "Boshlash uchun /start bosing.")
+        except Exception as e:
+            log.warning("yangi adminga xabar yuborilmadi (%s): %s", uid, e)
+        await cb.answer("Tasdiqlandi")
+
+    @dp.callback_query(F.data.startswith("adm_no:"))
+    async def adm_no(cb: CallbackQuery):
+        if not store.is_owner(cb.from_user.id):
+            await cb.answer("Faqat asosiy admin rad etadi", show_alert=True)
+            return
+        uid = int(cb.data.split(":")[1])
+        await store.reject(uid)
+        await cb.message.edit_text(f"❌ Rad etildi (ID {uid}).")
+        try:
+            await bot.send_message(uid, "❌ Adminlik so'rovingiz rad etildi.")
+        except Exception:
+            pass
+        await cb.answer("Rad etildi")
 
     @dp.message(Command("rasm"), allowed)
     async def photo(m: Message):
@@ -127,10 +210,13 @@ def build_bot(settings, hub):
 
     @dp.message()
     async def other(m: Message):
-        if m.from_user and m.from_user.id in settings.allowed_users:
+        if m.from_user and store.is_admin(m.from_user.id):
             await start(m)
+        elif m.from_user and store.is_pending(m.from_user.id):
+            await m.answer("⏳ So'rovingiz yuborilgan. Admin tasdiqlashini kuting.")
         else:
-            await m.answer("⛔ Ruxsat yo'q. /id buyrug'i bilan ID'ingizni bilib, egasiga yuboring.")
+            await m.answer("⛔ Bu yopiq bot. Adminlik so'rasangiz, asosiy adminga xabar boradi.",
+                           reply_markup=request_kb())
 
     async def on_startup():
         if settings.public_url:

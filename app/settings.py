@@ -28,6 +28,7 @@ class Settings:
     watchdog_sec: float
     clip_max_sec: int
     sd_clip_max_sec: int
+    db_url: Optional[str] = None
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -64,4 +65,5 @@ class Settings:
             watchdog_sec=float(_env("V380_WATCHDOG_SEC", 20)),
             clip_max_sec=int(_env("CLIP_MAX_SEC", 60)),
             sd_clip_max_sec=int(_env("SD_CLIP_MAX_SEC", 300)),
+            db_url=_env("DATABASE_URL"),
         )
