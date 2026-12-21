@@ -20,7 +20,8 @@ orqali xuddi V380 Pro ilovasi kabi ulanadi.
 | SD-kartadan MP4 yuklab olish (30 s – 5 daq) → chatga | ⬇ tugmasi |
 | Faqat ruxsat berilgan Telegram foydalanuvchilar | `ALLOWED_USER_IDS` |
 | Uzilsa avtomatik qayta ulanish | avtomatik |
-| **Kim uyga kirdi/chiqdi** — rasm bilan xabar (Frigate) | bot xabarlari |
+| **Kim uyga kirdi/chiqdi**, mashina kirdi/chiqdi — rasm bilan xabar (Frigate) | bot xabarlari |
+| Vaqt oralig'idagi videoni AI bilan tekshirish | `/tekshir 14:08 14:10` |
 | Begona odam → «👤 Bu kim?» → ism → keyingi safar taniydi | xabardagi tugma, `/yuz Ism` |
 | Eshikni SD-karta yozuvlaridan o'rganish va tasdiqlash | `/eshik` |
 | Eshikni qo'lda chizish | Mini app → Jonli → Eshik chizig'i |
@@ -29,7 +30,7 @@ orqali xuddi V380 Pro ilovasi kabi ulanadi.
 
 **Muhim:** bu V380 ning rasmiy API'si emas. Protokol ochiq manbali
 [cimplesid/v380-mac](https://github.com/cimplesid/v380-mac) (MIT) dan Python'ga
-ko'chirilgan va soxta kamera bilan 66 ta avtomatik testda sinalgan,
+ko'chirilgan va soxta kamera bilan 71 ta avtomatik testda sinalgan,
 lekin **sizning haqiqiy kamerangizda hali sinalmagan**.
 
 ## Kerakli narsalar (faqat 4 ta)
@@ -92,7 +93,14 @@ ichki tarmoq orqali uzatadi (`/frigate/stream.ts`), bot esa Frigate voqealarini 
 
 - 🏠 **Ali uyga kirdi** / 🚶 **Ali uydan chiqdi** — rasm bilan, «🎥 Video» tugmasi bilan;
 - ⚠️ **Begona odam uyga kirdi** → «👤 Bu kim?» → ism yozasiz → yuz Frigate kutubxonasiga qo'shiladi;
-- eshik sozlanmaguncha: «👤 Ali ko'rindi» (bir odam haqida 3 daqiqada bir marta).
+- 🚗 **Mashina kirdi / chiqdi** (shuningdek mototsikl, velosiped, avtobus); turgan mashina haqida xabar yo'q;
+- faqat **eshikdan o'tganda** xabar keladi — ko'chada yurganlar haqida xabar yo'q. Eshik sozlanmagan
+  bo'lsa, 12 soatda bir marta sozlashni eslatadi.
+
+**`/tekshir 14:08 14:10`** — shu oraliq videosini (Frigate yozuvi, bo'lmasa SD-karta) AI bilan tekshiradi:
+eshik sozlangan bo'lsa kim/nima qachon kirdi-chiqdi deb rasm bilan hisobot beradi, sozlanmagan bo'lsa —
+shu videodan eshikni o'rganib, tasdiqlatadi. Eshikni o'rgatishning eng oson yo'li: kimdir eshikdan
+chiqib-kirgan vaqtni `/tekshir` ga yozish.
 
 **Eshik.** Kirdi/chiqdi eshik chizig'ini kesib o'tishdan aniqlanadi. `/eshik` → «🔍 SD yozuvlardan o'rganish»:
 bot SD-kartadagi so'nggi «Harakat» yozuvlarini yuklab, odamlar qayerdan kirib-chiqishini topadi, rasmda
@@ -145,7 +153,7 @@ app/        bot (aiogram), mini app serveri (aiohttp), SD-karta xizmati, interfe
 frigate/    Frigate servisi: Dockerfile, config.template.yml, start.sh (Railway Root Directory: /frigate)
 v380cam/    V380 relay protokoli: session.py (login, jonli, SD, gaplashish, PTZ), audio, dekoder, MP4
 tools/      Windows diagnostika: probe, set_password
-tests/      soxta V380 bulut va 66 ta avtomatik test:  python -m tests.test_all
+tests/      soxta V380 bulut va 71 ta avtomatik test:  python -m tests.test_all
 ```
 
 ## Litsenziyalar

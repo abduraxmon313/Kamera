@@ -22,11 +22,13 @@ from .doorgeo import crossing, signed_dist
 
 log = logging.getLogger("doorlearn")
 MODEL = os.path.join(os.path.dirname(__file__), "models", "nanodet_2022nov.onnx")
+# COCO sinflari -> Frigate yorliqlari (yuk mashinasi Frigate modelida ham "car")
+CLASSES = {0: "person", 1: "bicycle", 2: "car", 3: "motorcycle", 5: "bus", 7: "car"}
 
 
 # ---------------------------------------------------------------------------- odam aniqlash
 class PersonDetector:
-    """NanoDet-Plus (COCO, 416x416). Faqat 'person' (0-sinf) qaytariladi."""
+    """NanoDet-Plus (COCO, 416x416): odam va transport vositalari (CLASSES)."""
 
     SIZE = 416
     REG_MAX = 7
@@ -60,8 +62,8 @@ class PersonDetector:
                                  top, S - nh - top, left, S - nw - left, cv2.BORDER_CONSTANT, value=0)
         return out, (top, left, nh, nw)
 
-    def detect(self, bgr) -> List[Tuple[float, float, float, float, float]]:
-        """[(x1, y1, x2, y2, ball)] — normallashtirilgan."""
+    def detect(self, bgr) -> List[tuple]:
+        """[(x1, y1, x2, y2, ball, yorliq)] — normallashtirilgan."""
         img, (top, left, nh, nw) = self._letterbox(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB))
         blob = cv2.dnn.blobFromImage((img.astype(np.float32) - self.mean) / self.std)
         self.net.setInput(blob)
@@ -69,16 +71,18 @@ class PersonDetector:
         outs = [o.squeeze(0) if o.ndim == 3 else o for o in outs]
         cls_by_n = {o.shape[0]: o for o in outs if o.shape[1] != 4 * (self.REG_MAX + 1)}
         reg_by_n = {o.shape[0]: o for o in outs if o.shape[1] == 4 * (self.REG_MAX + 1)}
-        boxes, scores = [], []
+        boxes, scores, labels = [], [], []
         for n, cls in cls_by_n.items():            # OpenCV versiyasiga qarab chiqishlar tartibi farq qiladi
             reg = reg_by_n.get(n)
             if reg is None:
                 continue
             stride, anc = self._anc(n)
-            sc = cls[:, 0]                                   # person
-            keep = sc > self.thr * 0.8
+            cid = np.argmax(cls, axis=1)
+            sc = cls[np.arange(len(cls)), cid]
+            keep = (sc > self.thr * 0.8) & np.isin(cid, list(CLASSES))
             if not keep.any():
                 continue
+            labels.append(cid[keep])
             r = np.exp(reg[keep].reshape(-1, self.REG_MAX + 1))
             d = (r / r.sum(1, keepdims=True)) @ self.project
             d = d.reshape(-1, 4) * stride
@@ -87,13 +91,14 @@ class PersonDetector:
             scores.append(sc[keep])
         if not boxes:
             return []
-        b, s = np.concatenate(boxes), np.concatenate(scores)
+        b, s, lab = np.concatenate(boxes), np.concatenate(scores), np.concatenate(labels)
         idx = cv2.dnn.NMSBoxes(np.column_stack([b[:, :2], b[:, 2:] - b[:, :2]]).tolist(), s.tolist(), self.thr, 0.5)
         out = []
         for i in np.array(idx).flatten():
             x1, y1, x2, y2 = b[i]
             out.append((float(np.clip((x1 - left) / nw, 0, 1)), float(np.clip((y1 - top) / nh, 0, 1)),
-                        float(np.clip((x2 - left) / nw, 0, 1)), float(np.clip((y2 - top) / nh, 0, 1)), float(s[i])))
+                        float(np.clip((x2 - left) / nw, 0, 1)), float(np.clip((y2 - top) / nh, 0, 1)), float(s[i]),
+                        CLASSES[int(lab[i])]))
         return out
 
 
@@ -104,6 +109,7 @@ class Track:
     boxes: List[Tuple[float, float, float, float]] = field(default_factory=list)
     clip: str = ""
     miss: float = 0.0
+    label: str = "person"
 
     @property
     def xy(self):
@@ -151,7 +157,7 @@ def track_video(path: str, det: PersonDetector, fps: float = 5.0, max_sec: float
         for tr in sorted(active, key=lambda tr: -len(tr.pts)):
             best, bi = 0.15, None
             for i, d in enumerate(dets):
-                if i in used:
+                if i in used or d[5] != tr.label:
                     continue
                 v = _iou(tr.boxes[-1], d[:4])
                 if v > best:
@@ -166,7 +172,7 @@ def track_video(path: str, det: PersonDetector, fps: float = 5.0, max_sec: float
             tr.miss = 0
         for i, d in enumerate(dets):
             if i not in used:
-                active.append(Track(pts=[(t, (d[0] + d[2]) / 2, d[3])], boxes=[d[:4]], clip=path))
+                active.append(Track(pts=[(t, (d[0] + d[2]) / 2, d[3])], boxes=[d[:4]], clip=path, label=d[5]))
         still = []
         for tr in active:
             (done if tr.miss > 1.2 else still).append(tr)

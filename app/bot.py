@@ -216,7 +216,7 @@ def build_bot(settings, hub, store):
     notifier.presence = presence
 
     from .door_bot import DoorBot                        # /eshik — eshikni SD yozuvlardan o'rganish
-    DoorBot(bot, store, hub, settings).register(dp, allowed)
+    DoorBot(bot, store, hub, settings, presence.frigate if presence else None).register(dp, allowed)
 
     @dp.message()
     async def other(m: Message):

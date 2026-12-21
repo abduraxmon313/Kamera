@@ -45,6 +45,8 @@ class FakeV380:
         self._conns, self._lock = set(), threading.Lock()
         self.logins = self.live_sessions = 0
         self._vid = threading.local()                       # har oqimga alohida o'quvchi (VideoCapture thread-safe emas)
+        # Haqiqiy V380 kabi: yangi login oldingi ticket'ni bekor qiladi (eski jonli oqim jim qoladi)
+        self.single_login = os.environ.get("FAKE_SINGLE_LOGIN") == "1"
         self._vid_path = os.environ.get("FAKE_VIDEO")       # haqiqiy video (sinov): aylanib qaytadi
         if os.environ.get("FAKE_SIZE"):                      # masalan 1280x720
             self.w, self.h = (int(x) for x in os.environ["FAKE_SIZE"].lower().split("x"))
@@ -203,6 +205,9 @@ class FakeV380:
         struct.pack_into("<II", r, 0, 1168, code)
         if code == 1001:
             self.logins += 1
+            if self.single_login:
+                self.ticket = secrets.randbelow(2**31)
+                self.key = media_key(self.ticket)
             r[12] = DEVICE_VERSION
             struct.pack_into("<II", r, 13, self.ticket, self.session)
             r[21], r[22] = 5, 1
@@ -220,6 +225,7 @@ class FakeV380:
         c.sendall(struct.pack("<Ii", 401, 0).ljust(32, b"\0"))
         self._recv(c, 256)                     # 303
         self.live_sessions += 1
+        my_ticket, key = self.ticket, self.key
         c.setblocking(False)
         enc, aenc = self._encoder(), ImaBlockEncoder()
         t_next, n, ctl = time.monotonic(), 0, bytearray()
@@ -238,18 +244,18 @@ class FakeV380:
                     self.controls.append(("ptz", struct.unpack_from("<HH", b, 8)))
                 elif b[0] == 0xC4:
                     self.controls.append(("light", {0xE9: "on", 0xEA: "off", 0xEB: "auto"}.get(b[4])))
-            if time.time() < self._stall_until:
-                time.sleep(0.1)
+            if time.time() < self._stall_until or (self.single_login and self.ticket != my_ticket):
+                time.sleep(0.1)                # boshqa login bo'ldi -> bu oqim endi kadr olmaydi
                 continue
             ts = int(time.time() * 1000)
             for pkt in enc.encode(self._picture(n, datetime.now())):
-                data = encrypt_video(self.key, bytes(pkt))
+                data = encrypt_video(key, bytes(pkt))
                 meta = struct.pack("<6xHQ", self.fps, ts)
                 self._send_nb(c, self._live_packets(0x00 if pkt.is_keyframe else 0x01, meta + data))
             # ~66 ms ovoz: 440 Hz ohang, 1 ta ADPCM blok
             tone = [int(8000 * math.sin(2 * math.pi * 440 * (n * TALK_BLOCK + i) / 8000)) for i in range(TALK_BLOCK)]
             blk = aenc.encode(tone)
-            body = struct.pack("<6xHQ", 0, ts) + _ecb(self.key).encrypt(blk[:256]) + blk[256:]
+            body = struct.pack("<6xHQ", 0, ts) + _ecb(key).encrypt(blk[:256]) + blk[256:]
             self._send_nb(c, self._live_packets(0x16, body))
             n += 1
             t_next += 1 / self.fps

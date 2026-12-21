@@ -45,8 +45,15 @@ face_recognition:
 objects:
   track:
     - person
+    - car                   # yuk mashinasi ham shu model ro'yxatida 'car'
+    - bus
+    - motorcycle
+    - bicycle
   filters:
     person:
+      min_score: 0.5
+      threshold: 0.7
+    car:
       min_score: 0.5
       threshold: 0.7
 
@@ -86,4 +93,8 @@ cameras:
       alerts:
         labels:
           - person
+          - car
+          - bus
+          - motorcycle
+          - bicycle
 

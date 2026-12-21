@@ -11,6 +11,7 @@ import os
 import struct
 import sys
 import time
+from datetime import date
 from fractions import Fraction
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -397,9 +398,15 @@ async def presence_tests():
     async def send(kind, ev, name, jpg):
         sent.append((kind, name))
 
-    w = PresenceWatcher(ff, st, send)
+    reminded = []
+
+    async def remind():
+        reminded.append(1)
+
+    w = PresenceWatcher(ff, st, send, remind)
     now = time.time()
-    ev = lambda i, pts, name=None, end=True: {"id": f"e{i}", "start_time": now, "end_time": now if end else None,
+    ev = lambda i, pts, name=None, end=True, label="person": {"id": f"e{i}", "label": label, "start_time": now,
+                                               "end_time": now if end else None,
                                                "sub_label": [name, 0.95] if name else None,
                                                "data": {"path_data": [[p, now] for p in pts], "box": None}}
     ff.evs = [ev(0, [(0.1, 0.6), (0.7, 0.6)], "Ali")]           # ishga tushishdagi eski voqea — xabar yo'q
@@ -411,11 +418,48 @@ async def presence_tests():
     check("kuzatuvchi: eski voqealar haqida xabar bermaydi", ("in", "Ali") in sent and len(sent) == 2, str(sent))
     check("kuzatuvchi: tanish kirdi + begona chiqdi, takror va eshikdan o'tmagan yo'q",
           sent == [("in", "Ali"), ("out", None)], str(sent))
-    await st.set("door", {})
-    ff.evs = [ev(5, [(0.1, 0.6), (0.2, 0.6)], "Vali")]
+    ff.evs = [ev(6, [(0.1, 0.6), (0.7, 0.6)], label="car"), ev(7, [(0.7, 0.3), (0.75, 0.35)], label="car")]
     await asyncio.sleep(2.5)
-    check("kuzatuvchi: eshik sozlanmagan bo'lsa 'ko'rindi'", sent[-1] == ("seen", "Vali"), str(sent[-1:]))
+    check("kuzatuvchi: mashina eshikdan kirdi, turgan/o'tib ketgan mashina — xabar yo'q",
+          sent[-1] == ("in", None) and len(sent) == 3, str(sent))
+    from app.presence import caption as _cap
+    check("mashina xabari matni", "Mashina</b> kirdi" in _cap("in", None, now, "car"))
+    await st.set("door", {})
+    n0 = len(sent)
+    ff.evs = [ev(5, [(0.1, 0.6), (0.2, 0.6)], "Vali"), ev(8, [(0.3, 0.6), (0.9, 0.6)])]
+    await asyncio.sleep(2.5)
+    check("kuzatuvchi: eshik yo'q — ko'chadagi odamlar haqida xabar YO'Q, faqat bitta eslatma",
+          len(sent) == n0 and reminded == [1], f"{sent[n0:]} eslatma={len(reminded)}")
     await w.stop()
+
+    from datetime import date as _d
+    from app.door_bot import parse_range
+    from app.doorgeo import crossing_index
+    check("/tekshir: vaqt oralig'i ajratiladi",
+          parse_range("21.12 14:08 14:10", _d(2026, 12, 20)) == (_d(2026, 12, 21), (14, 8, 0), (14, 10, 0)))
+    check("/tekshir: o'tish vaqti — chiziqdan o'tgan nuqta",
+          crossing_index([[0.4, 0.2], [0.4, 0.9]], [(0.1, 0.5), (0.2, 0.5), (0.3, 0.5), (0.5, 0.5)]) == 3)
+
+    # kamera bir vaqtda bitta login'ni ushlaydi: SD so'rovi jonli efirni uzmasligi kerak
+    os.environ.update({"BOT_TOKEN": TOKEN, "ALLOWED_USER_IDS": str(OWNER), "FAKE_CAMERA": "h264",
+                       "FAKE_SINGLE_LOGIN": "1", "V380_WATCHDOG_SEC": "6"})
+    try:
+        from app.sd import SDService
+        hub = CameraHub(Settings.from_env())
+        hub.acquire()
+        await asyncio.sleep(4)
+        sdv = SDService(hub)
+        recs = await asyncio.to_thread(sdv.list_day, date.today())
+        clip = await asyncio.to_thread(sdv.clip, recs[0], recs[0].start, 3)
+        f1 = hub._stream.stats.frames
+        await asyncio.sleep(8)
+        stt = hub._stream.stats
+        check("bitta login: SD ishlaydi va jonli efir uzilmaydi", bool(clip) and stt.frames - f1 > 60
+              and stt.reconnects == 0, f"{stt.frames - f1} kadr, qayta ulanish {stt.reconnects}")
+        hub.close()
+    finally:
+        os.environ.pop("FAKE_SINGLE_LOGIN", None)
+        os.environ.pop("V380_WATCHDOG_SEC", None)
 
     # veb: Frigate oqimi va /api/door
     os.environ.update({"BOT_TOKEN": TOKEN, "ALLOWED_USER_IDS": str(OWNER), "FAKE_CAMERA": "h264",

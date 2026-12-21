@@ -28,8 +28,13 @@ except Exception:                                  # pragma: no cover
 
 POLL_SEC = 2.0
 FACE_WAIT_SEC = 6.0        # eshikdan o'tgach yuz tanilishini shuncha kutamiz
-SEEN_COOLDOWN = 180        # eshik sozlanmagan bo'lsa: bir odam haqida 3 daqiqada bir marta
 CROSS_COOLDOWN = 25        # bir xil "Ali kirdi" xabari takrorlanmasin (bir nechta voqea bo'lsa)
+REMIND_SEC = 12 * 3600     # eshik sozlanmagan bo'lsa — eslatma (ko'chadagi odamlar haqida xabar YO'Q)
+
+# Kuzatiladigan obyektlar (Frigate yorliqlari) va xabardagi nomi
+LABELS = {"person": "Odam", "car": "Mashina", "truck": "Yuk mashinasi", "bus": "Avtobus",
+          "motorcycle": "Mototsikl", "bicycle": "Velosiped"}
+VEHICLE_ICON = {"car": "🚗", "truck": "🚚", "bus": "🚌", "motorcycle": "🏍", "bicycle": "🚲"}
 
 
 def fmt_time(ts: float) -> str:
@@ -38,6 +43,8 @@ def fmt_time(ts: float) -> str:
 
 
 def face_name(ev: dict) -> Optional[str]:
+    if ev.get("label", "person") != "person":
+        return None
     sl = ev.get("sub_label")
     if isinstance(sl, (list, tuple)):
         sl = sl[0] if sl else None
@@ -83,9 +90,15 @@ class Frigate:
         async with self.s.get(self.base + "/api" + path, **kw) as r:
             return await r.read() if r.status == 200 else None
 
-    async def events(self, after: float, limit: int = 100) -> List[dict]:
-        return await self._json("GET", "/events", params={
-            "labels": "person", "after": str(after), "limit": str(limit), "include_thumbnails": "0"})
+    async def events(self, after: float, limit: int = 100, before: Optional[float] = None) -> List[dict]:
+        params = {"labels": ",".join(LABELS), "after": str(after), "limit": str(limit), "include_thumbnails": "0"}
+        if before:
+            params["before"] = str(before)
+        return await self._json("GET", "/events", params=params)
+
+    async def recording_clip(self, camera: str, start: float, end: float) -> Optional[bytes]:
+        """Frigate yozuvidan [start, end] oralig'i (UTC epoch) MP4 bo'lib."""
+        return await self._bytes(f"/{camera}/start/{int(start)}/end/{int(end)}/clip.mp4")
 
     async def event(self, eid: str) -> dict:
         return await self._json("GET", f"/events/{eid}")
@@ -156,9 +169,11 @@ class Frigate:
 
 
 class PresenceWatcher:
-    def __init__(self, frigate: Frigate, store, send):
-        """send(kind, ev, name, jpg) -> korutina: xabarni adminlarga yuboradi."""
-        self.f, self.store, self.send = frigate, store, send
+    def __init__(self, frigate: Frigate, store, send, remind=None):
+        """send(kind, ev, name, jpg) -> korutina: xabarni adminlarga yuboradi.
+        remind() -> korutina: eshik sozlanmaganini eslatadi (12 soatda bir marta)."""
+        self.f, self.store, self.send, self.remind = frigate, store, send, remind
+        self._reminded = 0.0
         self.seen: Dict[str, Dict[str, Any]] = {}
         self.last_sent: Dict[tuple, float] = {}
         self._task: Optional[asyncio.Task] = None
@@ -219,24 +234,28 @@ class PresenceWatcher:
             return
         ended = bool(ev.get("end_time"))
         name = face_name(ev)
+        label = ev.get("label", "person")
+        is_person = label == "person"
         door = self.door
-        if door:
-            if st["cross"] is None:
-                st["cross"] = direction(door, event_points(ev), door.get("aspect", 1.0))
-                st["cross_t"] = now
-            if st["cross"]:
-                if name or ended or now - st["cross_t"] >= FACE_WAIT_SEC:
-                    st["done"] = True
-                    if self._cool((name or "?", st["cross"]), CROSS_COOLDOWN):
-                        await self._notify(st["cross"], ev, name)
-            elif ended:
-                st["done"] = True                     # eshikdan o'tmadi — xabar kerak emas
-        else:
-            started = ev.get("start_time") or now
-            if ended or (name and now - started > 3) or now - started > 10:
+        if not door:
+            # Eshik bilinmasa kirdi/chiqdi aniqlanmaydi. Ko'chadagi odamlar haqida xabar bermaymiz —
+            # faqat vaqti-vaqti bilan eshikni sozlashni eslatamiz.
+            st["done"] = True
+            if self.remind and now - self._reminded > REMIND_SEC:
+                self._reminded = now
+                await self.remind()
+            return
+        if st["cross"] is None:
+            st["cross"] = direction(door, event_points(ev), door.get("aspect", 1.0))
+            st["cross_t"] = now
+        if st["cross"]:
+            wait_face = is_person and not name and not ended and now - st["cross_t"] < FACE_WAIT_SEC
+            if not wait_face:
                 st["done"] = True
-                if self._cool((name or "?", "seen"), SEEN_COOLDOWN):
-                    await self._notify("seen", ev, name)
+                if self._cool((label, name or "?", st["cross"]), CROSS_COOLDOWN):
+                    await self._notify(st["cross"], ev, name)
+        elif ended:
+            st["done"] = True                         # eshikdan o'tmadi (ko'chada yurgan) — xabar yo'q
 
     async def _notify(self, kind: str, ev: dict, name: Optional[str]):
         if name and kind in ("in", "out"):
@@ -252,9 +271,13 @@ class PresenceWatcher:
         await self.send(kind, ev, name, jpg)
 
 
-def caption(kind: str, name: Optional[str], ts: float) -> str:
-    who = f"<b>{name}</b>" if name else "<b>Begona odam</b>"
+def caption(kind: str, name: Optional[str], ts: float, label: str = "person") -> str:
     t = fmt_time(ts)
+    verb = {"in": "kirdi", "out": "chiqdi"}.get(kind, "ko'rindi")
+    if label != "person":
+        what = LABELS.get(label, label.capitalize())
+        return f"{VEHICLE_ICON.get(label, '🚗')} <b>{what}</b> {verb}\n🕑 {t}"
+    who = f"<b>{name}</b>" if name else "<b>Begona odam</b>"
     if kind == "in":
         return (f"🏠 {who} uyga kirdi" if name else f"⚠️ {who} uyga kirdi") + f"\n🕑 {t}"
     if kind == "out":

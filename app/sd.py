@@ -30,19 +30,18 @@ class SDService:
         self._sess_at = 0.0
         self._lock = threading.Lock()
 
-    def session(self, fresh=False) -> V380Session:
-        with self._lock:
-            if fresh or self._sess is None or time.monotonic() - self._sess_at > 600:
-                self._sess = self.hub.new_session()
-                self._sess_at = time.monotonic()
-            return self._sess
+    def session(self, fresh=False, bad=None) -> V380Session:
+        """Hub'dagi umumiy login (kamera bir vaqtda bittasini ushlaydi — alohida login jonli
+        efirni uzib qo'yardi)."""
+        return self.hub.session(fresh=fresh, bad=bad)
 
     def _retry(self, fn):
+        s = self.session()
         try:
-            return fn(self.session())
+            return fn(s)
         except Exception as e:
             log.info("SD so'rovi qayta urinilmoqda (%s)", e)
-            return fn(self.session(fresh=True))
+            return fn(self.session(fresh=True, bad=s))
 
     def list_day(self, d: date) -> List[Recording]:
         return self._retry(lambda s: s.list_recordings(d.year, d.month, d.day))

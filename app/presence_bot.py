@@ -19,21 +19,25 @@ class PresenceBot:
     def __init__(self, bot, store, settings):
         self.bot, self.store = bot, store
         self.frigate = Frigate(settings.frigate_url)
-        self.watcher = PresenceWatcher(self.frigate, store, self.send)
+        self.watcher = PresenceWatcher(self.frigate, store, self.send, self.remind)
         self.ask_name = {}       # chat_id -> {"eid":..., "t":...}
         self.ask_photo = {}      # chat_id -> {"name":..., "eid":..., "t":...}
 
     # ---------------------------------------------------------------- xabar yuborish
-    def _kb(self, kind, eid, name):
-        rows = [[InlineKeyboardButton(text="✏️ Bu boshqa odam" if name else "👤 Bu kim?", callback_data=f"who:{eid}"),
-                 InlineKeyboardButton(text="🎥 Video", callback_data=f"vid:{eid}")]]
+    def _kb(self, kind, eid, name, label="person"):
+        row = [InlineKeyboardButton(text="🎥 Video", callback_data=f"vid:{eid}")]
+        if label == "person":
+            row.insert(0, InlineKeyboardButton(text="✏️ Bu boshqa odam" if name else "👤 Bu kim?",
+                                               callback_data=f"who:{eid}"))
+        rows = [row]
         if kind in ("in", "out"):
             rows.append([InlineKeyboardButton(text="↔️ Yo'nalish noto'g'ri", callback_data=f"dir:{eid}:{kind}")])
         return InlineKeyboardMarkup(inline_keyboard=rows)
 
     async def send(self, kind, ev, name, jpg):
-        text = caption(kind, name, ev.get("start_time") or time.time())
-        kb = self._kb(kind, ev["id"], name)
+        label = ev.get("label", "person")
+        text = caption(kind, name, ev.get("start_time") or time.time(), label)
+        kb = self._kb(kind, ev["id"], name, label)
         for uid in self.store.all_admin_ids():
             try:
                 if jpg:
@@ -43,6 +47,16 @@ class PresenceBot:
                     await self.bot.send_message(uid, text, parse_mode="HTML", reply_markup=kb)
             except Exception as e:
                 log.warning("xabar yuborilmadi (%s): %s", uid, e)
+
+    async def remind(self):
+        for uid in self.store.owner_ids():
+            try:
+                await self.bot.send_message(
+                    uid, "🚪 Kamerada harakat bor, lekin eshik hali sozlanmagan — shuning uchun kim kirib-chiqqanini "
+                         "aniqlay olmayapman (ko'chadagi odamlar haqida xabar bermayman).\n\n"
+                         "Sozlash: /eshik — yoki kimdir eshikdan o'tgan vaqtni ayting: /tekshir 14:08 14:10")
+            except Exception as e:
+                log.warning("eslatma yuborilmadi (%s): %s", uid, e)
 
     # ---------------------------------------------------------------- ishlovchilar
     def register(self, dp, admin_filter):

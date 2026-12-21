@@ -1,31 +1,72 @@
-"""Bot: /eshik — eshikni SD-karta yozuvlaridan o'rganish va foydalanuvchi bilan tasdiqlash."""
+"""Bot: eshikni o'rganish (/eshik) va vaqt oralig'idagi videoni tekshirish (/tekshir).
+
+/eshik            — SD-karta "Harakat" yozuvlaridan odamlar qayerdan kirib-chiqishini o'rganadi.
+/tekshir 14:08 14:10 — shu oraliq videosini (Frigate yozuvi, bo'lmasa SD) AI bilan tahlil qiladi:
+                    eshik bo'lsa kim/nima kirdi-chiqdi deb hisobot beradi, bo'lmasa shu videodan
+                    eshikni o'rganib, foydalanuvchiga tasdiqlatadi.
+"""
 
 import asyncio
+import calendar
 import logging
 import os
+import re
 import shutil
 import tempfile
 import time
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 from aiogram import F
 from aiogram.filters import Command
 from aiogram.types import (BufferedInputFile, CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup,
                            Message, WebAppInfo)
 
+from .doorgeo import crossing, crossing_index
 from .doorlearn import PersonDetector, draw_door, example_strip, examples, learn_door, track_video
+from .presence import LABELS, TZ
 
 log = logging.getLogger("door.bot")
 MAX_CLIPS = int(os.environ.get("DOOR_LEARN_CLIPS", 10))
 CLIP_SEC = 60
+CHECK_MAX_MIN = 15                       # /tekshir: eng uzun oraliq
+
+
+def _word(label: str) -> str:
+    return "odam" if label == "person" else LABELS.get(label, label).lower()
+
+
+def parse_range(args: str, today: date):
+    """'14:08 14:10' | '21.12 14:08 14:10' | '2026-12-21 14:08 14:10' -> (sana, (h,m), (h,m))."""
+    parts = (args or "").split()
+    d = today
+    if len(parts) == 3:
+        ds = parts[0]
+        m = re.match(r"^(\d{1,2})\.(\d{1,2})(?:\.(\d{2,4}))?$", ds)
+        if m:
+            y = int(m.group(3)) if m.group(3) else today.year
+            d = date(y + 2000 if y < 100 else y, int(m.group(2)), int(m.group(1)))
+        else:
+            d = date.fromisoformat(ds)
+        parts = parts[1:]
+    if len(parts) != 2:
+        raise ValueError
+    hm = []
+    for p in parts:
+        m = re.match(r"^(\d{1,2})[:.](\d{2})(?::(\d{2}))?$", p)
+        if not m:
+            raise ValueError
+        hm.append((int(m.group(1)), int(m.group(2)), int(m.group(3) or 0)))
+    return d, hm[0], hm[1]
 
 
 class DoorBot:
-    def __init__(self, bot, store, hub, settings):
+    def __init__(self, bot, store, hub, settings, frigate=None):
         from .sd import SDService
         self.bot, self.store, self.hub, self.s = bot, store, hub, settings
+        self.frigate = frigate
         self.sd = SDService(hub)
         self.sess = {}            # chat_id -> o'rganish natijasi (izlar, misollar, vaqtinchalik papka)
+        self.last_check = {}      # chat_id -> oxirgi /tekshir natijasi (eshikni shundan o'rganish uchun)
         self.busy = False
         self._det = None
 
@@ -37,9 +78,27 @@ class DoorBot:
     def _cleanup(self, chat_id):
         old = self.sess.pop(chat_id, None)
         if old and old.get("dir"):
-            shutil.rmtree(old["dir"], ignore_errors=True)
+            chk = self.last_check.get(chat_id)
+            if not chk or chk.get("dir") != old["dir"]:
+                shutil.rmtree(old["dir"], ignore_errors=True)
 
-    # ------------------------------------------------------------------ o'rganish
+    async def _detector(self):
+        if self._det is None:
+            self._det = await asyncio.to_thread(PersonDetector)
+        return self._det
+
+    async def _analyze(self, path, tracks, frames, aspect):
+        det = await self._detector()
+        asp, ff = [], []
+        tr = await asyncio.to_thread(track_video, path, det, 5.0, CHECK_MAX_MIN * 60 + 30, asp, ff)
+        if asp:
+            aspect[0] = asp[0]
+        if ff:
+            frames.append((sum(len(t.pts) >= 4 for t in tr), ff[0]))
+        tracks += tr
+        return tr
+
+    # ------------------------------------------------------------------ /eshik: SD yozuvlardan
     def _pick_recordings(self):
         recs = []
         for k in range(3):                                   # bugun, kecha, o'tgan kun
@@ -57,14 +116,13 @@ class DoorBot:
         try:
             recs = await asyncio.to_thread(self._pick_recordings)
             if not recs:
-                await msg.edit_text("SD-kartada so'nggi 3 kunda yozuv topilmadi. Kamerada SD-karta borligini tekshiring.")
+                await msg.edit_text("SD-kartada so'nggi 3 kunda yozuv topilmadi (yoki kamera javob bermadi). "
+                                    "Kimdir eshikdan o'tgan vaqtni bilsangiz: /tekshir 14:08 14:10")
                 return
-            if self._det is None:
-                self._det = await asyncio.to_thread(PersonDetector)
             tracks, frames, aspect = [], [], [1.0]
             for i, r in enumerate(recs, 1):
                 await msg.edit_text(f"⏳ {len(recs)} ta yozuvdan {i}-sini yuklab, tahlil qilyapman…\n"
-                                    f"Hozircha {sum(len(t.pts) >= 4 for t in tracks)} ta odam izi topildi.\n"
+                                    f"Hozircha {sum(len(t.pts) >= 4 for t in tracks)} ta iz topildi.\n"
                                     "(4G orqali — bir necha daqiqa olishi mumkin)")
                 try:
                     path = await asyncio.to_thread(self.sd.clip, r, r.start, min(CLIP_SEC, max(5, r.end - r.start)))
@@ -75,43 +133,160 @@ class DoorBot:
                     continue
                 dst = os.path.join(tmp, f"{r.id}.mp4")
                 shutil.move(path, dst)
-                asp, ff = [], []
-                tr = await asyncio.to_thread(track_video, dst, self._det, 5.0, CLIP_SEC, asp, ff)
-                if asp:
-                    aspect[0] = asp[0]
-                if ff:
-                    frames.append((sum(len(t.pts) >= 4 for t in tr), ff[0]))
-                tracks += tr
-            door = learn_door(tracks, aspect[0])
-            if not door or not frames:
-                await msg.edit_text("Yozuvlarda yetarlicha odam harakati topilmadi. Keyinroq yana urinib ko'ring "
-                                    "yoki eshikni mini app'da o'zingiz chizing.",
-                                    reply_markup=InlineKeyboardMarkup(inline_keyboard=[self._editor_btn()]) if self._editor_btn() else None)
-                return
-            self._cleanup(chat_id)
-            self.sess[chat_id] = {"door": door, "tracks": tracks, "dir": tmp, "asked": set(), "t": time.time()}
-            tmp = None
-            frame = max(frames, key=lambda x: x[0])[1]
-            jpg = draw_door(frame, door, [t for t in tracks if len(t.pts) >= 4])
-            conf = int(door["confidence"] * 100)
-            text = (f"🚪 {len(recs)} ta yozuvni tahlil qildim, {door['tracks']} ta odam izi topildi.\n\n"
-                    "Eshik shu yerda deb hisobladim (<b>yashil chiziq</b>), strelka — <b>uy ichkarisi</b>.\n"
-                    f"Ishonch: {conf}%")
-            if door["confidence"] < 0.5:
-                text += "\n⚠️ Ishonch past: yozuvlarda aniq bir eshik ko'rinmadi. O'zingiz chizganingiz ma'qul."
-            kb = [[InlineKeyboardButton(text="✅ Eshik to'g'ri", callback_data="door:ok"),
-                   InlineKeyboardButton(text="❌ Noto'g'ri", callback_data="door:no")]]
-            if self._editor_btn():
-                kb.append(self._editor_btn())
-            await msg.delete()
-            await self.bot.send_photo(chat_id, BufferedInputFile(jpg, "eshik.jpg"), caption=text, parse_mode="HTML",
-                                      reply_markup=InlineKeyboardMarkup(inline_keyboard=kb))
+                await self._analyze(dst, tracks, frames, aspect)
+            if await self._present(chat_id, msg, tracks, frames, aspect[0], tmp,
+                                   f"🚪 {len(recs)} ta yozuvni tahlil qildim"):
+                tmp = None
         except Exception as e:
             log.exception("eshikni o'rganish xatosi")
             await msg.edit_text(f"❌ Xato: {e}")
         finally:
             self.busy = False
             if tmp:
+                shutil.rmtree(tmp, ignore_errors=True)
+
+    async def _present(self, chat_id, msg, tracks, frames, aspect, tmp, title) -> bool:
+        """Izlardan eshikni topib, rasm bilan "to'g'rimi?" deb so'raydi. True — sessiya ochildi."""
+        door = learn_door(tracks, aspect)
+        if not door or not frames:
+            btn = self._editor_btn()
+            await msg.edit_text("Videoda eshikdan kirib-chiqayotgan odam yoki mashina topilmadi. "
+                                "Boshqa vaqtni /tekshir bilan ko'rsating yoki eshikni o'zingiz chizing.",
+                                reply_markup=InlineKeyboardMarkup(inline_keyboard=[btn]) if btn else None)
+            return False
+        self._cleanup(chat_id)
+        self.sess[chat_id] = {"door": door, "tracks": tracks, "dir": tmp, "asked": set(), "t": time.time()}
+        frame = max(frames, key=lambda x: x[0])[1]
+        jpg = draw_door(frame, door, [t for t in tracks if len(t.pts) >= 4])
+        conf = int(door["confidence"] * 100)
+        text = (f"{title}, {door['tracks']} ta harakat izi topildi.\n\n"
+                "Eshik shu yerda deb hisobladim (<b>yashil chiziq</b>), strelka — <b>uy ichkarisi</b>.\n"
+                f"Ishonch: {conf}%")
+        if door["confidence"] < 0.5:
+            text += "\n⚠️ Ishonch past: aniq bir eshik ko'rinmadi. O'zingiz chizganingiz ma'qul."
+        kb = [[InlineKeyboardButton(text="✅ Eshik to'g'ri", callback_data="door:ok"),
+               InlineKeyboardButton(text="❌ Noto'g'ri", callback_data="door:no")]]
+        if self._editor_btn():
+            kb.append(self._editor_btn())
+        await msg.delete()
+        await self.bot.send_photo(chat_id, BufferedInputFile(jpg, "eshik.jpg"), caption=text, parse_mode="HTML",
+                                  reply_markup=InlineKeyboardMarkup(inline_keyboard=kb))
+        return True
+
+    # ------------------------------------------------------------------ /tekshir: vaqt oralig'i
+    async def _fetch_range(self, d, a, b, tmp):
+        """[(yo'l, boshlanish_vaqti_epoch, mahalliy_vaqtmi)] — Frigate yozuvi, bo'lmasa SD."""
+        local = lambda hms: datetime(d.year, d.month, d.day, *hms)
+        out = []
+        if self.frigate:
+            s = (local(a).replace(tzinfo=TZ) if TZ else local(a)).timestamp()
+            e = (local(b).replace(tzinfo=TZ) if TZ else local(b)).timestamp()
+            try:
+                data = await self.frigate.recording_clip("kamera", s - 3, e + 3)
+            except Exception as ex:
+                log.info("Frigate yozuvi olinmadi: %s", ex)
+                data = None
+            if data and len(data) > 20000:
+                p = os.path.join(tmp, "frigate.mp4")
+                with open(p, "wb") as f:
+                    f.write(data)
+                return [(p, s - 3, False)], "Frigate yozuvi"
+        # SD-karta: kamera mahalliy vaqtni "UTC go'yo" saqlaydi
+        s = calendar.timegm(local(a).timetuple())
+        e = calendar.timegm(local(b).timetuple())
+        recs = await asyncio.to_thread(self.sd.list_day, d)
+        for r in sorted(recs, key=lambda r: r.start):
+            if r.end <= s or r.start >= e:
+                continue
+            at = max(r.start, s)
+            path = await asyncio.to_thread(self.sd.clip, r, at, max(5, min(r.end, e) - at))
+            if path:
+                dst = os.path.join(tmp, f"sd_{r.id}_{at}.mp4")
+                shutil.move(path, dst)
+                out.append((dst, at, True))
+        return out, "SD-karta yozuvi"
+
+    async def check(self, chat_id, d, a, b):
+        self.busy = True
+        tmp = tempfile.mkdtemp(prefix="tekshir_")
+        span = f"{a[0]:02d}:{a[1]:02d}–{b[0]:02d}:{b[1]:02d}"
+        msg = await self.bot.send_message(chat_id, f"⏳ {d.strftime('%d.%m')} {span} oralig'idagi videoni olyapman…")
+        keep = False
+        try:
+            files, source = await self._fetch_range(d, a, b, tmp)
+            if not files:
+                await msg.edit_text(f"{span} oralig'ida video topilmadi (Frigate yozuvi ham, SD-karta yozuvi ham yo'q).")
+                return
+            await msg.edit_text(f"⏳ {source} olindi, AI bilan tahlil qilyapman (odamlar va mashinalar)…")
+            tracks, frames, aspect, base = [], [], [1.0], {}
+            for path, t0, is_local in files:
+                base[path] = (t0, is_local)
+                await self._analyze(path, tracks, frames, aspect)
+            moving = [t for t in tracks if len(t.pts) >= 4 and t.length(aspect[0]) > 0.08]
+
+            def clock(tr, i=0):
+                t0, is_local = base.get(tr.clip, (0, False))
+                ts = t0 + tr.pts[i][0]
+                dt = datetime.utcfromtimestamp(ts) if is_local or not TZ else datetime.fromtimestamp(ts, TZ)
+                return dt.strftime("%H:%M:%S")
+
+            counts = {}
+            for t in moving:
+                counts[t.label] = counts.get(t.label, 0) + 1
+            seen = ", ".join(f"{n} ta {_word(k)}" for k, n in counts.items()) or "harakatlanayotgan odam/mashina yo'q"
+            frig = ""
+            if self.frigate and source == "Frigate yozuvi":
+                try:
+                    s0 = files[0][1] + 3
+                    dur = (b[0] * 3600 + b[1] * 60 + b[2]) - (a[0] * 3600 + a[1] * 60 + a[2])
+                    evs = await self.frigate.events(s0, 100, before=s0 + dur)
+                    frig = f"\nFrigate shu vaqtda {len(evs)} ta voqea qayd etgan."
+                except Exception:
+                    pass
+            door = self.store.get("door")
+            if not door or not door.get("line"):
+                self.last_check[chat_id] = {"dir": tmp}
+                keep = await self._present(chat_id, msg, tracks, frames, aspect[0], tmp,
+                                           f"🔍 {span} ({source}): {seen}.{frig}\n\nEshik hali sozlanmagan — shu videodan o'rgandim")
+                return
+            asp = door.get("aspect", aspect[0])
+            found = []
+            for t in moving:
+                sgn = crossing(door["line"], t.xy, asp)
+                if sgn is not None:
+                    i = crossing_index(door["line"], t.xy, asp)
+                    found.append(("in" if sgn == int(door.get("inside", 1)) else "out", t, i))
+            found.sort(key=lambda x: clock(x[1], x[2]))
+            lines = [f"🔍 <b>{span}</b> ({source}): {seen}.{frig}"]
+            if not found:
+                lines.append("\nEshik chizig'idan o'tgan hech kim topilmadi. Agar shu vaqtda kimdir kirib-chiqqan "
+                             "bo'lsa, eshik chizig'i noto'g'ri joyda — shu videodan qayta o'rganaymi?")
+                self.last_check[chat_id] = {"tracks": tracks, "frames": frames, "aspect": aspect[0], "dir": tmp}
+                keep = True
+                kb = [[InlineKeyboardButton(text="🔍 Shu videodan eshikni o'rganish", callback_data="door:relearn")]]
+                if self._editor_btn():
+                    kb.append(self._editor_btn())
+                await msg.edit_text("\n".join(lines), parse_mode="HTML", reply_markup=InlineKeyboardMarkup(inline_keyboard=kb))
+                return
+            for kind, t, i in found[:30]:
+                icon = ("🏠" if kind == "in" else "🚶") if t.label == "person" else "🚗"
+                verb = "KIRDI" if kind == "in" else "CHIQDI"
+                lines.append(f"{icon} {clock(t, i)} — {_word(t.label)} {verb}")
+            if len(found) > 30:
+                lines.append(f"… yana {len(found) - 30} ta")
+            await msg.edit_text("\n".join(lines), parse_mode="HTML")
+            for kind, t, i in found[:4]:
+                jpg = await asyncio.to_thread(example_strip, t, door)
+                if jpg:
+                    verb = "kirdi" if kind == "in" else "chiqdi"
+                    await self.bot.send_photo(chat_id, BufferedInputFile(jpg, "tekshir.jpg"),
+                                              caption=f"1 → 2 → 3: {clock(t, i)} — {_word(t.label)} {verb}")
+        except Exception as e:
+            log.exception("tekshirish xatosi")
+            await msg.edit_text(f"❌ Xato: {e}")
+        finally:
+            self.busy = False
+            if not keep:
                 shutil.rmtree(tmp, ignore_errors=True)
 
     async def ask_example(self, chat_id):
@@ -132,7 +307,7 @@ class DoorBot:
                 InlineKeyboardButton(text="✅ Ha, to'g'ri", callback_data="door:yes"),
                 InlineKeyboardButton(text="↔️ Yo'q, teskari", callback_data="door:flip")]])
             await self.bot.send_photo(chat_id, BufferedInputFile(jpg, "misol.jpg"),
-                                      caption=f"1 → 2 → 3: bu odam <b>{word}</b> deb hisobladim. To'g'rimi?",
+                                      caption=f"1 → 2 → 3: bu {_word(tr.label)} <b>{word}</b> deb hisobladim. To'g'rimi?",
                                       parse_mode="HTML", reply_markup=kb)
             return True
         return False
@@ -150,15 +325,36 @@ class DoorBot:
                 st = "✅ tasdiqlangan" if d.get("confirmed") else "taxminiy (hali tasdiqlanmagan)"
                 text = f"🚪 Eshik sozlangan: {st}.\nQayta o'rganish yoki o'zingiz chizish mumkin."
             else:
-                text = ("🚪 Eshik hali sozlanmagan — shuning uchun hozircha \"odam ko'rindi\" deb xabar beraman.\n\n"
-                        "SD-kartadagi so'nggi yozuvlardan odamlar qayerdan kirib-chiqishini o'rganib, "
-                        "eshikni o'zim topaman, keyin sizdan to'g'rimi deb so'rayman.")
+                text = ("🚪 Eshik hali sozlanmagan — kim kirib-chiqqanini aniqlash uchun kerak "
+                        "(ko'chadagi odamlar haqida xabar bermayman).\n\n"
+                        "Eng oson yo'l: kimdir eshikdan o'tgan vaqtni yozing, o'sha videodan o'rganaman:\n"
+                        "/tekshir 14:08 14:10\n\nYoki SD-kartadagi so'nggi yozuvlardan o'zim qidiraman:")
             kb = [[InlineKeyboardButton(text="🔍 SD yozuvlardan o'rganish", callback_data="door:learn")]]
             if self._editor_btn():
                 kb.append(self._editor_btn())
             if d and d.get("line"):
                 kb.append([InlineKeyboardButton(text="🗑 Eshikni o'chirish", callback_data="door:del")])
             await m.answer(text, reply_markup=InlineKeyboardMarkup(inline_keyboard=kb))
+
+        @dp.message(Command("tekshir"), admin_filter)
+        async def check_cmd(m: Message):
+            args = " ".join((m.text or "").split()[1:])
+            today = datetime.now(TZ).date() if TZ else date.today()
+            try:
+                d, a, b = parse_range(args, today)
+                mins = (b[0] * 60 + b[1]) - (a[0] * 60 + a[1])
+                if mins <= 0 or mins > CHECK_MAX_MIN:
+                    raise ValueError
+            except (ValueError, TypeError):
+                await m.answer("Foydalanish: <b>/tekshir 14:08 14:10</b> (bugun)\n"
+                               "yoki <b>/tekshir 21.12 14:08 14:10</b> — oraliq 15 daqiqagacha.\n\n"
+                               "Shu vaqtdagi videoni AI bilan tekshiraman: kim/nima eshikdan kirdi-chiqdi. "
+                               "Eshik sozlanmagan bo'lsa — shu videodan o'rganaman.", parse_mode="HTML")
+                return
+            if self.busy:
+                await m.answer("⏳ Oldingi tahlil hali tugamadi, biroz kuting.")
+                return
+            asyncio.create_task(self.check(m.chat.id, d, a, b))
 
         @dp.callback_query(F.data == "door:learn", admin_filter)
         async def door_learn(cb: CallbackQuery):
@@ -167,6 +363,18 @@ class DoorBot:
                 return
             await cb.answer("Boshlandi")
             asyncio.create_task(self.learn(cb.message.chat.id))
+
+        @dp.callback_query(F.data == "door:relearn", admin_filter)
+        async def door_relearn(cb: CallbackQuery):
+            chk = self.last_check.get(cb.message.chat.id)
+            if not chk or not chk.get("tracks"):
+                await cb.answer("Natija eskirgan, /tekshir ni qayta yuboring", show_alert=True)
+                return
+            await cb.answer()
+            await cb.message.edit_reply_markup(reply_markup=None)
+            msg = await cb.message.answer("⏳ Shu videodan eshikni o'rganyapman…")
+            await self._present(cb.message.chat.id, msg, chk["tracks"], chk["frames"], chk["aspect"], chk["dir"],
+                                "🔍 Tekshirilgan videoda")
 
         @dp.callback_query(F.data == "door:ok", admin_filter)
         async def door_ok(cb: CallbackQuery):
@@ -178,7 +386,7 @@ class DoorBot:
             await cb.answer("Saqlandi")
             await cb.message.edit_reply_markup(reply_markup=None)
             if not await self.ask_example(cb.message.chat.id):
-                await self.finish(cb.message.chat.id, "✅ Eshik saqlandi. Yozuvlarda eshikdan o'tgan aniq misol "
+                await self.finish(cb.message.chat.id, "✅ Eshik saqlandi. Videoda eshikdan o'tgan aniq misol "
                                   "topilmadi — birinchi haqiqiy xabarda «↔️ Yo'nalish noto'g'ri» tugmasi bilan "
                                   "tuzatishingiz mumkin.")
 
@@ -199,8 +407,8 @@ class DoorBot:
             await cb.answer("Rahmat!")
             if len(s["asked"]) < 2 and await self.ask_example(chat):
                 return                                       # ikkinchi yo'nalishni ham tekshirib olamiz
-            await self.finish(chat, "✅ Tayyor! Eshik va yo'nalish saqlandi. Endi kim uyga kirsa yoki chiqsa, "
-                                    "rasm bilan xabar beraman.")
+            await self.finish(chat, "✅ Tayyor! Eshik va yo'nalish saqlandi. Endi eshikdan kim (yoki qaysi "
+                                    "mashina) kirsa yoki chiqsa, rasm bilan xabar beraman.")
 
         @dp.callback_query(F.data == "door:no", admin_filter)
         async def door_no(cb: CallbackQuery):
@@ -216,4 +424,4 @@ class DoorBot:
         async def door_del(cb: CallbackQuery):
             await self.store.set("door", {})
             await cb.answer("O'chirildi")
-            await cb.message.edit_text("🗑 Eshik o'chirildi. Endi \"odam ko'rindi\" deb xabar beraman.")
+            await cb.message.edit_text("🗑 Eshik o'chirildi. Eshik qayta sozlanmaguncha kirdi/chiqdi xabari bo'lmaydi.")

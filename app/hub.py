@@ -48,6 +48,8 @@ class CameraHub:
         self._jpeg_consumers = 0            # MJPEG tomoshabinlar + kutilayotgan snapshotlar soni
         self._adec = AudioDecoder()
         self._talk_lock = threading.Lock()
+        self._sess: Optional[V380Session] = None
+        self._sess_lock = threading.Lock()
         self._talk = None
         self._talk_buf = []
 
@@ -61,9 +63,26 @@ class CameraHub:
             return self._fake.cam_config()
         return self.s.camera
 
-    def new_session(self) -> V380Session:
-        """SD-karta va gaplashish uchun alohida login qilingan sessiya."""
-        return self.cam_config().session().connect()
+    def session(self, fresh: bool = False, bad: Optional[V380Session] = None) -> V380Session:
+        """Barcha ishlar (jonli, SD, gaplashish) uchun BITTA login.
+
+        V380 kamerasi bir vaqtda faqat bitta login (ticket) ni ushlaydi: yangi login oldingisining
+        jonli oqimini jim qoldiradi. Shuning uchun hamma shu umumiy sessiyadan foydalanadi.
+        fresh=True — qayta login (faqat `bad` hali joriy sessiya bo'lsa; boshqasi allaqachon
+        yangilagan bo'lsa, o'shani qaytaradi — login "ping-pong"i bo'lmasin)."""
+        with self._sess_lock:
+            if fresh and self._sess is not None and (bad is None or bad is self._sess):
+                self._sess = None
+            if self._sess is None:
+                self._sess = self.cam_config().session().connect()
+            return self._sess
+
+    def new_session(self) -> V380Session:            # eski nom (mos kelish uchun)
+        return self.session()
+
+    def _live_session(self, prev: Optional[V380Session]) -> V380Session:
+        """Jonli oqim uchun: birinchi ulanishda mavjud sessiya, qayta ulanishda yangi login."""
+        return self.session(fresh=prev is not None, bad=prev)
 
     # ---- hayot sikli ------------------------------------------------------------
     def _ensure_running(self):
@@ -75,7 +94,8 @@ class CameraHub:
             if self._stream is not None:
                 return
             self._stream = CameraStream(cfg, watchdog_sec=self.s.watchdog_sec,
-                                        on_audio=self._on_audio).start()
+                                        on_audio=self._on_audio,
+                                        session_provider=self._live_session).start()
             self._worker = threading.Thread(target=self._decode_loop, args=(self._stream,),
                                             name="hub-decode", daemon=True)
             self._worker.start()
@@ -259,7 +279,10 @@ class CameraHub:
     def talk_start(self):
         with self._talk_lock:
             if self._talk is None:
-                self._talk = self.new_session().open_talk()
+                try:
+                    self._talk = self.session().open_talk()
+                except Exception:
+                    self._talk = self.session(fresh=True).open_talk()
                 self._talk_buf = []
                 log.info("gaplashish boshlandi")
 

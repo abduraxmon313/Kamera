@@ -71,3 +71,19 @@ def direction(door: dict, pts, aspect: float = 1.0) -> Optional[str]:
     if s is None:
         return None
     return "in" if s == int(door.get("inside", 1)) else "out"
+
+
+def crossing_index(line, pts, aspect: float = 1.0, band: float = 0.015) -> int:
+    """Iz chiziqning narigi tomoniga birinchi o'tgan nuqta indeksi (o'tish vaqtini ko'rsatish uchun)."""
+    first = None
+    for i, p in enumerate(pts):
+        d = signed_dist(line, p, aspect)
+        if abs(d) < band:
+            continue
+        s = 1 if d > 0 else -1
+        if first is None:
+            first = s
+        elif s != first:
+            return i
+    return max(0, len(list(pts)) - 1)
+

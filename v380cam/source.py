@@ -51,12 +51,14 @@ class Stats:
 
 class CameraStream:
     def __init__(self, cfg: CamConfig, watchdog_sec: float = 20.0, max_backoff: float = 60.0,
-                 queue_size: int = 120, on_audio: Optional[Callable[[MediaFrame], None]] = None):
+                 queue_size: int = 120, on_audio: Optional[Callable[[MediaFrame], None]] = None,
+                 session_provider: Optional[Callable[[Optional[V380Session]], V380Session]] = None):
         self.cfg = cfg
         self.watchdog_sec = watchdog_sec
         self.max_backoff = max_backoff
         self.stats = Stats()
         self.on_audio = on_audio
+        self.session_provider = session_provider      # umumiy login (hub): SD/gaplashish bilan bitta ticket
         self.session: Optional[V380Session] = None
         self._sock = None
         self._q: "queue.Queue[MediaFrame]" = queue.Queue(maxsize=queue_size)
@@ -134,7 +136,7 @@ class CameraStream:
 
     def _session(self, t0: float):
         st = self.stats
-        sess = self.cfg.session().connect()
+        sess = self.session_provider(self.session) if self.session_provider else self.cfg.session().connect()
         sock = sess.start_live()
         self.session, self._sock = sess, sock
         if self._stop.is_set():
