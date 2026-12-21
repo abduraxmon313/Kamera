@@ -237,6 +237,9 @@ class PresenceWatcher:
         label = ev.get("label", "person")
         is_person = label == "person"
         door = self.door
+        if door and door.get("visible") is False:            # kamera burilgan, eshik kadrda yo'q
+            st["done"] = True
+            return
         if not door:
             # Eshik bilinmasa kirdi/chiqdi aniqlanmaydi. Ko'chadagi odamlar haqida xabar bermaymiz —
             # faqat vaqti-vaqti bilan eshikni sozlashni eslatamiz.

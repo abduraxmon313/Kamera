@@ -158,6 +158,9 @@ class CameraHub:
             if self._jpeg_consumers <= 0:                   # MJPEG kerak emas -> CPU og'ir dekod/JPEG o'tkazib yuboriladi
                 if dec._ctx is not None:
                     dec.reset()                             # keyingi JPEG kalit kadrdan toza boshlanadi
+                if self._jpeg is not None:                  # eskirgan kadr keshda qolmasin (/rasm, eshik langari)
+                    with self._cond:
+                        self._jpeg = None
                 continue
             imgs = dec.decode(f)
             if not imgs:
@@ -268,6 +271,9 @@ class CameraHub:
         if st is None or not st.stats.connected:
             raise RuntimeError("jonli oqim ulanmagan")
         st.ptz(direction)
+        dw = getattr(self, "doorwatch", None)
+        if direction is None and dw is not None:            # burish tugadi — eshik joyini qayta topamiz
+            dw.ptz_moved()
 
     def light(self, mode: str):
         st = self._stream

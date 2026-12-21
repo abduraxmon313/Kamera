@@ -143,6 +143,7 @@ def build_app(settings, hub, notifier, store=None) -> web.Application:
         d = await request.json()
         if d.get("clear"):
             await store.set("door", {})
+            await store.set("door_refs", [])
             return web.json_response({"ok": True})
         try:
             line = [[min(1.0, max(0.0, float(v))) for v in p[:2]] for p in d["line"][:2]]
@@ -153,7 +154,10 @@ def build_app(settings, hub, notifier, store=None) -> web.Application:
         except (KeyError, TypeError, ValueError):
             return web.json_response({"ok": False, "error": "chiziq noto'g'ri"}, status=400)
         await store.set("door", {"line": line, "inside": inside, "aspect": round(aspect, 4), "source": "manual",
-                                 "confirmed": True, "wrong": 0})
+                                 "confirmed": True, "wrong": 0, "visible": True})
+        dw = getattr(hub, "doorwatch", None)
+        if dw is not None:                                   # chizilgan paytdagi kadrni namuna qilib olamiz
+            asyncio.create_task(dw.set_reference(line))
         return web.json_response({"ok": True})
 
     app.router.add_get("/api/door", door_get)

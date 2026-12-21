@@ -155,8 +155,9 @@ class DoorBot:
                                 reply_markup=InlineKeyboardMarkup(inline_keyboard=[btn]) if btn else None)
             return False
         self._cleanup(chat_id)
-        self.sess[chat_id] = {"door": door, "tracks": tracks, "dir": tmp, "asked": set(), "t": time.time()}
         frame = max(frames, key=lambda x: x[0])[1]
+        self.sess[chat_id] = {"door": door, "tracks": tracks, "dir": tmp, "asked": set(), "t": time.time(),
+                              "frame": frame}
         jpg = draw_door(frame, door, [t for t in tracks if len(t.pts) >= 4])
         conf = int(door["confidence"] * 100)
         text = (f"{title}, {door['tracks']} ta harakat izi topildi.\n\n"
@@ -382,7 +383,11 @@ class DoorBot:
             if not s:
                 await cb.answer("Natija eskirgan, qaytadan /eshik", show_alert=True)
                 return
+            s["door"]["visible"] = True
             await self.store.set("door", dict(s["door"]))
+            dw = getattr(self.hub, "doorwatch", None)
+            if dw is not None:                               # eshik topilgan kadr — langar namunasi
+                await dw.set_reference(s["door"]["line"], s.get("frame"))
             await cb.answer("Saqlandi")
             await cb.message.edit_reply_markup(reply_markup=None)
             if not await self.ask_example(cb.message.chat.id):
@@ -423,5 +428,6 @@ class DoorBot:
         @dp.callback_query(F.data == "door:del", admin_filter)
         async def door_del(cb: CallbackQuery):
             await self.store.set("door", {})
+            await self.store.set("door_refs", [])
             await cb.answer("O'chirildi")
             await cb.message.edit_text("🗑 Eshik o'chirildi. Eshik qayta sozlanmaguncha kirdi/chiqdi xabari bo'lmaydi.")

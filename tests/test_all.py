@@ -440,6 +440,29 @@ async def presence_tests():
     check("/tekshir: o'tish vaqti — chiziqdan o'tgan nuqta",
           crossing_index([[0.4, 0.2], [0.4, 0.9]], [(0.1, 0.5), (0.2, 0.5), (0.3, 0.5), (0.5, 0.5)]) == 3)
 
+    # eshik langari: kamera burilsa eshik chizig'i manzara bilan birga ko'chadi
+    from app.doorwatch import lens_rect, locate, make_ref
+    rng = np.random.default_rng(7)
+    scene = cv2.GaussianBlur((rng.random((540, 960, 3)) * 255).astype(np.uint8), (0, 0), 2)
+    for _ in range(60):
+        c = tuple(int(v) for v in rng.integers(0, 255, 3))
+        x, y = int(rng.integers(0, 900)), int(rng.integers(0, 500))
+        cv2.rectangle(scene, (x, y), (x + int(rng.integers(20, 120)), y + int(rng.integers(20, 120))), c, -1)
+    dline = [[0.40, 0.40], [0.55, 0.70]]
+    ref = make_ref(scene, dline)
+    M = cv2.getRotationMatrix2D((480, 270), 2.5, 1.0)
+    M[0, 2] += -70
+    M[1, 2] += 25
+    moved = cv2.warpAffine(scene, M, (960, 540), borderMode=cv2.BORDER_REFLECT)
+    got, n, _ = locate(ref, moved)
+    exp = cv2.transform(np.float32([[x * 960, y * 540] for x, y in dline]).reshape(-1, 1, 2), M).reshape(-1, 2)
+    errm = max(abs(got[i][0] - exp[i][0] / 960) + abs(got[i][1] - exp[i][1] / 540) for i in range(2)) if got else 1
+    check("eshik langari: kamera burilsa eshik chizig'i to'g'ri ko'chadi", errm < 0.005, f"xato {errm:.4f}, {n} belgi")
+    other = cv2.GaussianBlur((rng.random((540, 960, 3)) * 255).astype(np.uint8), (0, 0), 2)
+    check("eshik langari: boshqa manzarada eshik 'topilmadi'", locate(ref, other)[0] is None)
+    check("eshik langari: ikki linzali kadrda faqat eshik turgan linza",
+          lens_rect(1920, 2160, [[0.5, 0.7], [0.6, 0.9]]) == (0.0, 0.5, 1.0, 0.5))
+
     # kamera bir vaqtda bitta login'ni ushlaydi: SD so'rovi jonli efirni uzmasligi kerak
     os.environ.update({"BOT_TOKEN": TOKEN, "ALLOWED_USER_IDS": str(OWNER), "FAKE_CAMERA": "h264",
                        "FAKE_SINGLE_LOGIN": "1", "V380_WATCHDOG_SEC": "6"})
@@ -456,6 +479,9 @@ async def presence_tests():
         stt = hub._stream.stats
         check("bitta login: SD ishlaydi va jonli efir uzilmaydi", bool(clip) and stt.frames - f1 > 60
               and stt.reconnects == 0, f"{stt.frames - f1} kadr, qayta ulanish {stt.reconnects}")
+        jpg1 = await hub.snapshot()
+        await asyncio.sleep(2)
+        check("/rasm: eskirgan kadr keshda qolmaydi (har safar yangi kadr)", jpg1 is not None and hub._jpeg is None)
         hub.close()
     finally:
         os.environ.pop("FAKE_SINGLE_LOGIN", None)

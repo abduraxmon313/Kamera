@@ -524,7 +524,7 @@ function applyLens() {
   img.style.objectPosition = lens === "a" ? (layout === "v" ? "50% 0" : "0 50%") : lens === "b" ? (layout === "v" ? "50% 100%" : "100% 50%") : "50% 50%";
   resetZoom();
 }
-segInit($("lens"), (v) => { lens = v; applyLens(); });
+segInit($("lens"), (v) => { lens = v; applyLens(); if (doorEdit) doorDraw(); });
 
 // ============================================================== H.264 (WebCodecs) + silliqlash buferi
 // Server: [0x03][kalit?][ts u32 LE, ms][Annex-B]. Kadrlar kamera vaqti bo'yicha bir tekis chiqariladi:
@@ -1023,14 +1023,24 @@ const dsvg = $("door-svg");
 async function loadDoor() {
   const r = await api("/api/door");
   doorSaved = r.ok && r.door && r.door.line ? r.door : null;
-  $("door-st").textContent = doorSaved ? (doorSaved.confirmed ? "Sozlangan ✓ — kirdi/chiqdi xabar qilinadi" : "Taxminiy — botda tasdiqlang")
+  $("door-st").textContent = doorSaved ? (doorSaved.visible === false ? "Kamera burilgan — eshik kadrda ko'rinmayapti"
+                                         : doorSaved.confirmed ? "Sozlangan ✓ — kamera burilsa ham eshikni kuzataman" : "Taxminiy — botda tasdiqlang")
                                        : "Sozlanmagan — botda /eshik yoki shu yerda chizing";
   $("door-edit").textContent = doorSaved ? "O'zgartirish" : "Chizish";
 }
+// Eshik koordinatalari doim BUTUN kadrga nisbatan saqlanadi; bitta linza (1/2-kamera) ko'rinishida
+// ekran nuqtasi shu linza kesimiga o'tkaziladi (aks holda eshik boshqa joyga tushib qolardi).
+function lensBox() {
+  if (lens === "both" || !layout) return [0, 0, 1, 1];
+  if (layout === "v") return lens === "a" ? [0, 0, 1, 0.5] : [0, 0.5, 1, 0.5];
+  return lens === "a" ? [0, 0, 0.5, 1] : [0.5, 0, 0.5, 1];
+}
+const toFull = (q) => { const [x, y, w, h] = lensBox(); return [x + q[0] * w, y + q[1] * h]; };
+const toView = (p) => { const [x, y, w, h] = lensBox(); return [(p[0] - x) / w, (p[1] - y) / h]; };
 function doorDraw() {
   const w = stage.clientWidth, h = stage.clientHeight;
   dsvg.setAttribute("viewBox", `0 0 ${w} ${h}`);
-  const P = (p) => [p[0] * w, p[1] * h];
+  const P = (p) => { const v = toView(p); return [v[0] * w, v[1] * h]; };
   let html = "";
   const pts = doorPts.length ? doorPts : (doorSaved ? doorSaved.line : []);
   const ghost = !doorPts.length && doorSaved;
@@ -1064,7 +1074,6 @@ function doorStep() {
 }
 function doorOpen() {
   if (playing) { backToLive(); setView("live"); }
-  if (lens !== "both") { lens = "both"; segSet($("lens"), "both"); applyLens(); }
   resetZoom(); doorEdit = true; doorPts = []; doorInside = 0;
   stage.classList.add("editing"); dsvg.classList.remove("hidden"); $("door-bar").classList.remove("hidden");
   stage.scrollIntoView({ behavior: "smooth", block: "start" }); doorStep();
@@ -1074,7 +1083,7 @@ function doorClose() {
 }
 dsvg.addEventListener("pointerdown", (e) => {
   e.preventDefault(); const r = stage.getBoundingClientRect();
-  const p = [Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))];
+  const p = toFull([Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))]);
   haptic();
   if (doorPts.length < 2) doorPts.push(p);
   else {

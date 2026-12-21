@@ -211,7 +211,7 @@ def build_bot(settings, hub, store):
     presence = None
     if getattr(settings, "frigate_url", None):            # Frigate ulangan: kirdi/chiqdi xabarlari
         from .presence_bot import PresenceBot
-        presence = PresenceBot(bot, store, settings)
+        presence = PresenceBot(bot, store, settings, hub)
         presence.register(dp, allowed)
     notifier.presence = presence
 
@@ -231,6 +231,8 @@ def build_bot(settings, hub, store):
     async def on_startup():
         if presence:
             presence.watcher.start()
+            if presence.doorwatch:
+                presence.doorwatch.start()
             log.info("Frigate kuzatuvi yoqildi: %s", settings.frigate_url)
         if settings.public_url:
             try:
@@ -242,6 +244,8 @@ def build_bot(settings, hub, store):
     async def on_shutdown():
         if presence:
             await presence.watcher.stop()
+            if presence.doorwatch:
+                await presence.doorwatch.stop()
 
     dp.startup.register(on_startup)
     dp.shutdown.register(on_shutdown)

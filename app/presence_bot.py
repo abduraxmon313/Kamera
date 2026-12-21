@@ -16,10 +16,15 @@ NAME_RE = re.compile(r"^[\w ʻʼ'‘’\-]{1,30}$", re.UNICODE)
 
 
 class PresenceBot:
-    def __init__(self, bot, store, settings):
+    def __init__(self, bot, store, settings, hub=None):
         self.bot, self.store = bot, store
         self.frigate = Frigate(settings.frigate_url)
         self.watcher = PresenceWatcher(self.frigate, store, self.send, self.remind)
+        self.doorwatch = None
+        if hub is not None:
+            from .doorwatch import DoorWatch
+            self.doorwatch = DoorWatch(hub, store, self.door_visibility)
+            hub.doorwatch = self.doorwatch
         self.ask_name = {}       # chat_id -> {"eid":..., "t":...}
         self.ask_photo = {}      # chat_id -> {"name":..., "eid":..., "t":...}
 
@@ -45,6 +50,16 @@ class PresenceBot:
                                               parse_mode="HTML", reply_markup=kb)
                 else:
                     await self.bot.send_message(uid, text, parse_mode="HTML", reply_markup=kb)
+            except Exception as e:
+                log.warning("xabar yuborilmadi (%s): %s", uid, e)
+
+    async def door_visibility(self, visible: bool):
+        text = ("✅ Eshik yana kadrda — kirdi/chiqdi kuzatuvi davom etmoqda." if visible else
+                "📷 Kamera burilgan — eshik kadrda ko'rinmayapti. Kirdi/chiqdi xabarlari vaqtincha to'xtadi.\n"
+                "Kamerani eshik tomonga qaytaring (mini app → burish) — eshikni o'zim qayta topaman.")
+        for uid in self.store.owner_ids():
+            try:
+                await self.bot.send_message(uid, text)
             except Exception as e:
                 log.warning("xabar yuborilmadi (%s): %s", uid, e)
 

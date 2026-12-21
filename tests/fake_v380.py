@@ -47,6 +47,7 @@ class FakeV380:
         self._vid = threading.local()                       # har oqimga alohida o'quvchi (VideoCapture thread-safe emas)
         # Haqiqiy V380 kabi: yangi login oldingi ticket'ni bekor qiladi (eski jonli oqim jim qoladi)
         self.single_login = os.environ.get("FAKE_SINGLE_LOGIN") == "1"
+        self.pan, self.pan_dir = [0.0, 0.0], (0, 0)        # PTZ: kadr shu piksel qadar suriladi (sinov)
         self._vid_path = os.environ.get("FAKE_VIDEO")       # haqiqiy video (sinov): aylanib qaytadi
         if os.environ.get("FAKE_SIZE"):                      # masalan 1280x720
             self.w, self.h = (int(x) for x in os.environ["FAKE_SIZE"].lower().split("x"))
@@ -241,7 +242,9 @@ class FakeV380:
             while len(ctl) >= 16:
                 b, ctl = bytes(ctl[:16]), ctl[16:]
                 if b[0] == 0xAA:
-                    self.controls.append(("ptz", struct.unpack_from("<HH", b, 8)))
+                    xy = struct.unpack_from("<HH", b, 8)
+                    self.controls.append(("ptz", xy))
+                    self.pan_dir = ({1001: -1, 1002: 1}.get(xy[0], 0), {1003: -1, 1004: 1}.get(xy[1], 0))
                 elif b[0] == 0xC4:
                     self.controls.append(("light", {0xE9: "on", 0xEA: "off", 0xEB: "auto"}.get(b[4])))
             if time.time() < self._stall_until or (self.single_login and self.ticket != my_ticket):
@@ -388,6 +391,12 @@ class FakeV380:
 
     def _picture(self, n, when, label="FAKE V380 LIVE"):
         img = self._video_frame() if self._vid_path else None
+        if img is not None and label.endswith("LIVE"):
+            self.pan[0] += 4 * self.pan_dir[0]
+            self.pan[1] += 4 * self.pan_dir[1]
+            if self.pan != [0.0, 0.0]:                     # kamera burilgan: manzara teskari tomonga siljiydi
+                M = np.float32([[1, 0, -self.pan[0]], [0, 1, -self.pan[1]]])
+                img = cv2.warpAffine(img, M, (img.shape[1], img.shape[0]), borderMode=cv2.BORDER_REFLECT)
         if img is None:
             img = np.full((self.h, self.w, 3), 40, np.uint8)
             x = int((n * 7) % (self.w - 80))
