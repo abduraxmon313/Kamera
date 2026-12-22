@@ -387,7 +387,7 @@ async def presence_tests():
         async def events(self, after, limit=100):
             return self.evs
 
-        async def snapshot(self, eid):
+        async def crossing_photo(self, ev, door, ts, *, live=False):
             return b"jpg"
 
         async def close(self):

@@ -14,7 +14,7 @@ import re
 import shutil
 import tempfile
 import time
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time as clock_time, timedelta
 
 from aiogram import F
 from aiogram.filters import Command
@@ -24,7 +24,7 @@ from aiogram.types import (BufferedInputFile, CallbackQuery, InlineKeyboardButto
 from .doorgeo import door_region, second_lens, edge_side
 from .doorlearn import (PersonDetector, draw_door, example_strip, examples, learn_door, only_region,
                         track_video)
-from .presence import LABELS, TZ, event_passages
+from .presence import EVENT_LOOKBACK, LABELS, TZ, event_passages
 
 log = logging.getLogger("door.bot")
 MAX_CLIPS = int(os.environ.get("DOOR_LEARN_CLIPS", 10))
@@ -37,11 +37,16 @@ def _word(label: str) -> str:
 
 
 RANGE_HELP = ("Foydalanish: <b>/{cmd} 14:43 14:45</b> (bugun)\n"
-              "yoki <b>/{cmd} 21.12 14:43 14:45</b> — oraliq {mins} daqiqagacha.")
+              "yoki <b>/{cmd} 14:43 14:45 21.12</b> — oraliq {mins} daqiqagacha.\n"
+              "Sana o'rniga <b>kecha</b> deb yozish ham mumkin.")
 
 
 def range_minutes(a, b) -> float:
     return ((b[0] * 3600 + b[1] * 60 + b[2]) - (a[0] * 3600 + a[1] * 60 + a[2])) / 60
+
+
+def range_epoch(d, hms):
+    return datetime(d.year, d.month, d.day, *hms, tzinfo=TZ).timestamp()
 
 
 def recording_time(start, offset, segments):
@@ -57,18 +62,21 @@ def recording_time(start, offset, segments):
 
 
 def parse_range(args: str, today: date):
-    """'14:08 14:10' | '21.12 14:08 14:10' | '2026-12-21 14:08 14:10' -> (sana, (h,m), (h,m))."""
+    """Vaqt vaqt [sana]. Avvalgi 'sana vaqt vaqt' shakli ham ishlaydi."""
     parts = (args or "").split()
     d = today
     if len(parts) == 3:
-        ds = parts[0]
-        m = re.match(r"^(\d{1,2})\.(\d{1,2})(?:\.(\d{2,4}))?$", ds)
-        if m:
+        # Uchta nuqtali qiymat noaniq bo'lsa, eski sana-birinchi shaklini saqlaymiz.
+        last = ":" in parts[0] or parts[-1].lower() == "kecha" or "-" in parts[-1] or parts[-1].count(".") == 2
+        ds = parts.pop(-1 if last else 0)
+        m = re.fullmatch(r"(\d{1,2})\.(\d{1,2})(?:\.(\d{2}|\d{4}))?", ds)
+        if ds.lower() == "kecha":
+            d = today - timedelta(days=1)
+        elif m:
             y = int(m.group(3)) if m.group(3) else today.year
             d = date(y + 2000 if y < 100 else y, int(m.group(2)), int(m.group(1)))
         else:
             d = date.fromisoformat(ds)
-        parts = parts[1:]
     if len(parts) != 2:
         raise ValueError
     hm = []
@@ -208,8 +216,7 @@ class DoorBot:
         local = lambda hms: datetime(d.year, d.month, d.day, *hms)
         out = []
         if self.frigate:
-            s = (local(a).replace(tzinfo=TZ) if TZ else local(a)).timestamp()
-            e = (local(b).replace(tzinfo=TZ) if TZ else local(b)).timestamp()
+            s, e = range_epoch(d, a), range_epoch(d, b)
             try:
                 data = await self.frigate.recording_clip("kamera", s - 3, e + 3)
             except Exception as ex:
@@ -235,23 +242,59 @@ class DoorBot:
                 out.append((dst, at, True))
         return out, "SD-karta yozuvi"
 
+    async def _recorded_passages(self, chat_id, door, start, end):
+        """Jonli xabardagi izlarni o'sha usulda ko'rsatadi. Holatni o'zgartirmaydi."""
+        if not self.frigate or not door.get("line"):
+            return []
+        try:
+            # Frigate 'after' filtri o'tish vaqtini emas, voqea boshini tekshiradi.
+            events = await self.frigate.events(start - EVENT_LOOKBACK, 500, before=end)
+        except Exception as ex:
+            log.info("Frigate izlari olinmadi: %s", ex)
+            return ["Frigate izlarini olib bo'lmadi."]
+        hits = [(ts, kind, ev, inferred) for ev in events
+                for kind, ts, inferred in event_passages(ev, door) if start <= ts < end]
+        if not hits:
+            return []
+        lines = ["Frigate izlari (jonli xabardagi usul):"]
+        for i, (ts, kind, ev, inferred) in enumerate(sorted(hits, key=lambda hit: hit[0])[:10]):
+            stamp = datetime.fromtimestamp(ts, TZ).strftime("%H:%M:%S")
+            verb = "KIRDI" if kind == "in" else "CHIQDI"
+            line = f"{stamp} — {_word(ev['label'])} {verb}" + (" (taxmin)" if inferred else "")
+            if i < 4:
+                try:
+                    jpg = await self.frigate.crossing_photo(ev, door, ts)
+                    if jpg:
+                        await self.bot.send_photo(chat_id, BufferedInputFile(jpg, "ostona.jpg"),
+                                                  caption=f"Frigate · {line}\nYashil chiziq — ostona, doira — o'tish izi.")
+                    else:
+                        line += " · kadr topilmadi"
+                except Exception as ex:
+                    log.info("o'tish rasmi yuborilmadi: %s", ex)
+                    line += " · rasm yuborilmadi"
+            lines.append(line)
+        return lines
+
     async def check(self, chat_id, d, a, b):
         self.busy = True
         previous = self.last_check.pop(chat_id, None)
         if previous and previous.get("dir") != self.sess.get(chat_id, {}).get("dir"):
             shutil.rmtree(previous["dir"], ignore_errors=True)
         tmp = tempfile.mkdtemp(prefix="tekshir_")
-        span = f"{a[0]:02d}:{a[1]:02d}–{b[0]:02d}:{b[1]:02d}"
-        msg = await self.bot.send_message(chat_id, f"⏳ {d.strftime('%d.%m')} {span} oralig'idagi videoni olyapman…")
+        fmt = "%H:%M:%S" if a[2] or b[2] else "%H:%M"
+        span = f"{d:%d.%m.%Y} {clock_time(*a):{fmt}}–{clock_time(*b):{fmt}}"
+        msg = await self.bot.send_message(chat_id, f"⏳ {span} oralig'idagi videoni olyapman…")
         keep = False
         try:
+            door = self.store.get("door") or {}
+            start, end = range_epoch(d, a), range_epoch(d, b)
+            recorded = await self._recorded_passages(chat_id, door, start, end)
             files, source = await self._fetch_range(d, a, b, tmp)
             if not files:
-                await msg.edit_text(f"{span} oralig'ida video topilmadi (Frigate yozuvi ham, SD-karta yozuvi ham yo'q).")
+                await msg.edit_text("\n".join([f"{span} oralig'ida video topilmadi.", *recorded]))
                 return
             await msg.edit_text(f"⏳ {source} olindi, AI bilan tahlil qilyapman (odamlar va mashinalar)…")
             tracks, frames, aspect, base = [], [], [1.0], {}
-            door = self.store.get("door") or {}
             for path, t0, is_local in files:
                 base[path] = (t0, is_local)
                 await self._analyze(path, tracks, frames, aspect, door)
@@ -261,9 +304,8 @@ class DoorBot:
 
             segments = []
             if self.frigate and source == "Frigate yozuvi":
-                start = files[0][1]
                 try:
-                    segments = await self.frigate.segments("kamera", start, start + range_minutes(a, b) * 60 + 6)
+                    segments = await self.frigate.segments("kamera", start - 3, end + 3)
                 except Exception as ex:
                     log.info("Frigate yozuv vaqtlari olinmadi: %s", ex)
 
@@ -278,38 +320,25 @@ class DoorBot:
 
             # Bitta velosiped va uning egasi bir nechta izga bo'linishi mumkin.
             seen = ", ".join(sorted({_word(t.label) for t in moving})) or "harakat izi yo'q"
-            frig = ""
-            evs = []
-            if self.frigate and source == "Frigate yozuvi":
-                try:
-                    s0 = files[0][1] + 3
-                    dur = range_minutes(a, b) * 60
-                    evs = await self.frigate.events(s0, 100, before=s0 + dur)
-                    frig = f"\nFrigate shu vaqtda {len(evs)} ta voqea qayd etgan."
-                except Exception:
-                    pass
             if not door or not door.get("line"):
                 self.last_check[chat_id] = {"dir": tmp}
                 keep = await self._present(chat_id, msg, tracks, frames, aspect[0], tmp,
-                                           f"🔍 {span} ({source}): {seen}.{frig}\n\nEshik hali sozlanmagan — shu videodan o'rgandim")
+                                           f"🔍 {span} ({source}): {seen}.\n\nEshik hali sozlanmagan — shu videodan o'rgandim")
                 return
             found = [(kind, t, i, inferred) for t in moving for kind, i, inferred in t.passages(door)]
+            if segments:
+                # Uch soniyalik zaxira kadrlar izni to'ldiradi, hisobot oralig'ini uzaytirmaydi.
+                found = [hit for hit in found
+                         if start <= recording_time(start - 3, hit[1].pts[hit[2]][0], segments) < end]
             found.sort(key=lambda hit: clock(hit[1], hit[2]))
-            lines = [f"🔍 <b>{span}</b> ({source}): {seen}.{frig}"]
+            lines = [f"🔍 <b>{span}</b> ({source})", *recorded, f"Mahalliy tahlil: {seen}."]
             if door.get("visible") is False:
                 lines.append("⚠️ Jonli kuzatuv to'xtagan. Yozuv oxirgi saqlangan chiziq bilan solishtirildi.")
-            if evs:
-                # Frigate faqat harakatli bo'laklarni saqlashi mumkin. Haqiqiy
-                # vaqt bo'yicha izlarni klip vaqti bilan aralashtirmaymiz.
-                direct = [(ts, kind, ev, inferred) for ev in evs
-                          for kind, ts, inferred in event_passages(ev, door) if s0 <= ts < s0 + dur]
-                if direct:
-                    lines.append("Frigate izlari (alohida solishtirish):")
-                    for ts, kind, ev, inferred in sorted(direct, key=lambda hit: hit[0])[:10]:
-                        stamp = datetime.fromtimestamp(ts, TZ).strftime("%H:%M:%S")
-                        verb = "KIRDI" if kind == "in" else "CHIQDI"
-                        lines.append(f"{stamp} — {_word(ev['label'])} {verb}" + (" (taxmin)" if inferred else ""))
             if not found:
+                if len(recorded) > 1:
+                    lines.append("\nMahalliy video tahlilida qo'shimcha tasdiq topilmadi.")
+                    await msg.edit_text("\n".join(lines), parse_mode="HTML")
+                    return
                 lines.append("\nVideo tahlilida o'tish tasdiqlanmadi. " + (
                     "Harakat izi eshikdan o'tmadi yoki ostonagacha yetmadi." if moving else
                     "Yetarli uzunlikdagi iz yo'q. Yozuv va detektor natijasini tekshiring."))
@@ -339,7 +368,7 @@ class DoorBot:
                 if jpg:
                     verb = "kirdi" if kind == "in" else "chiqdi"
                     await self.bot.send_photo(chat_id, BufferedInputFile(jpg, "tekshir.jpg"),
-                                              caption=f"1 → 2 → 3: {clock(t, i)} — {_word(t.label)} {verb}" + (" (taxmin)" if inferred else ""))
+                                              caption=f"Mahalliy tahlil · {clock(t, i)} — {_word(t.label)} {verb}" + (" (taxmin)" if inferred else ""))
         except Exception as e:
             log.exception("tekshirish xatosi")
             await msg.edit_text(f"❌ Xato: {e}")
@@ -440,8 +469,7 @@ class DoorBot:
                 if mins <= 0 or mins > CHECK_MAX_MIN:
                     raise ValueError
             except (ValueError, TypeError):
-                await m.answer("Foydalanish: <b>/tekshir 14:08 14:10</b> (bugun)\n"
-                               "yoki <b>/tekshir 21.12 14:08 14:10</b> — oraliq 15 daqiqagacha.\n\n"
+                await m.answer(RANGE_HELP.format(cmd="tekshir", mins=CHECK_MAX_MIN) + "\n\n"
                                "Shu vaqtdagi videoni AI bilan tekshiraman: kim/nima eshikdan kirdi-chiqdi. "
                                "Eshik sozlanmagan bo'lsa — shu videodan o'rganaman.", parse_mode="HTML")
                 return

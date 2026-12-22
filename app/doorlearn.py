@@ -343,23 +343,70 @@ def draw_door(frame, door: dict, tracks: List[Track] = ()) -> bytes:
     return cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 85])[1].tobytes()
 
 
+def passage_strip(frames, door) -> Optional[bytes]:
+    """Yozuvdan olingan kadrlar. Faqat o'tish kadrida izning oyoq nuqtasini belgilaymiz."""
+    tiles = []
+    for data, stamp, point in frames:
+        frame = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
+        if frame is None:
+            if point is not None:
+                return None
+            continue
+        lens, (x, y, w, h) = lens_crop(frame, door)
+        height = round(480 * lens.shape[0] / lens.shape[1])
+        tile = cv2.resize(lens, (480, height), interpolation=cv2.INTER_AREA)
+
+        def pixel(p):
+            return round((p[0] - x) / w * 479), round((p[1] - y) / h * (height - 1))
+
+        a, b = map(pixel, door["line"])
+        cv2.line(tile, a, b, (36, 196, 44), 3, cv2.LINE_AA)
+        if point is not None:
+            cv2.circle(tile, pixel(point), 9, (15, 15, 15), 5, cv2.LINE_AA)
+            cv2.circle(tile, pixel(point), 9, (0, 165, 255), 3, cv2.LINE_AA)
+        cv2.rectangle(tile, (0, 0), (128, 34), (20, 20, 20), -1)
+        cv2.putText(tile, stamp, (8, 25), cv2.FONT_HERSHEY_SIMPLEX, .75, (255, 255, 255), 2, cv2.LINE_AA)
+        tiles.append(tile)
+    if not tiles:
+        return None
+    return cv2.imencode(".jpg", np.hstack(tiles), [cv2.IMWRITE_JPEG_QUALITY, 90])[1].tobytes()
+
+
+def _track_frames(track, indices):
+    """track_video kabi birinchi kadrdan PTS bo'yicha sanaymiz. FPS o'zgarishi mumkin."""
+    with av.open(track.clip) as cap:
+        stream = cap.streams.video[0]
+        first = next(cap.decode(video=0), None)
+        if first is None:
+            return
+        start = first.time or 0.0
+        targets = [(start + track.pts[i][0], i) for i in indices]
+        cap.seek(int(targets[0][0] / stream.time_base), stream=stream)
+        for raw in cap.decode(video=0):
+            if raw.time is None:
+                continue
+            while targets and raw.time > targets[0][0] + 1e-5:
+                targets.pop(0)
+            if not targets:
+                break
+            if abs(raw.time - targets[0][0]) <= 1e-5:
+                _, i = targets.pop(0)
+                yield i, raw.to_ndarray(format="bgr24")
+                if not targets:
+                    break
+
+
 def example_strip(track: Track, door: dict, index: Optional[int] = None) -> Optional[bytes]:
     """Iz bo'yicha 3 ta kadr (oldin / o'tish / keyin) — odam ramkada, eshik chizig'i bilan."""
     if not track.clip or len(track.pts) < 3:
         return None
-    cap = cv2.VideoCapture(track.clip)
     if index is None:
         idx = [0, len(track.pts) // 2, len(track.pts) - 1]
     else:
         lo, hi = max(0, index - 5), min(len(track.pts) - 1, index + 5)
         idx = [lo, min(hi - 1, max(lo + 1, index)), hi]
     tiles = []
-    for k, i in enumerate(idx):
-        t, _, _ = track.pts[i]
-        cap.set(cv2.CAP_PROP_POS_MSEC, t * 1000)
-        ok, fr = cap.read()
-        if not ok:
-            continue
+    for k, (i, fr) in enumerate(_track_frames(track, idx)):
         h, w = fr.shape[:2]
         x1, y1, x2, y2 = track.boxes[i]
         cv2.rectangle(fr, (int(x1 * w), int(y1 * h)), (int(x2 * w), int(y2 * h)), (0, 165, 255), 4)
@@ -369,7 +416,6 @@ def example_strip(track: Track, door: dict, index: Optional[int] = None) -> Opti
         fr = cv2.resize(fr, (480, round(480 * fr.shape[0] / fr.shape[1])), interpolation=cv2.INTER_AREA)
         cv2.putText(fr, f"{k + 1}", (12, 40), cv2.FONT_HERSHEY_SIMPLEX, 1.3, (255, 255, 255), 3, cv2.LINE_AA)
         tiles.append(fr)
-    cap.release()
     if not tiles:
         return None
     return cv2.imencode(".jpg", np.hstack(tiles), [cv2.IMWRITE_JPEG_QUALITY, 85])[1].tobytes()

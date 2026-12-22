@@ -18,6 +18,7 @@ from typing import Any, Dict, List, Optional
 import aiohttp
 
 from .doorgeo import passages
+from .doorlearn import passage_strip
 
 log = logging.getLogger("presence")
 
@@ -28,6 +29,7 @@ except Exception:                                  # pragma: no cover
     TZ = None
 
 POLL_SEC = 2.0
+EVENT_LOOKBACK = 600  # voqea o'tishdan oldin boshlangan bo'lishi mumkin
 FACE_WAIT_SEC = 6.0        # eshikdan o'tgach yuz tanilishini shuncha kutamiz
 CROSS_COOLDOWN = 25        # bir xil "Ali kirdi" xabari takrorlanmasin (bir nechta voqea bo'lsa)
 REMIND_SEC = 12 * 3600     # eshik sozlanmagan bo'lsa — eslatma (ko'chadagi odamlar haqida xabar YO'Q)
@@ -54,8 +56,7 @@ def face_name(ev: dict) -> Optional[str]:
     return str(sl)
 
 
-def event_passages(ev, door):
-    """data.box — Frigate tanlagan surat, izning oxirgi nuqtasi emas."""
+def event_path(ev):
     pts, times = [], []
     for sample in (ev.get("data") or {}).get("path_data") or ():
         try:
@@ -66,6 +67,12 @@ def event_passages(ev, door):
         if 0 <= x <= 1 and 0 <= y <= 1 and math.isfinite(ts):
             pts.append((x, y))
             times.append(ts)
+    return pts, times
+
+
+def event_passages(ev, door):
+    """data.box — Frigate tanlagan surat, izning oxirgi nuqtasi emas."""
+    pts, times = event_path(ev)
     return [(kind, times[i], inferred) for kind, i, inferred in
             passages(door, pts, label=ev.get("label", "person"), ended=bool(ev.get("end_time")), times=times)]
 
@@ -76,6 +83,7 @@ class Frigate:
     def __init__(self, base: str):
         self.base = base.rstrip("/")
         self._s: Optional[aiohttp.ClientSession] = None
+        self._frames = asyncio.Semaphore(2)  # har bir kadr uchun Frigate ffmpeg ishga tushiradi
 
     @property
     def s(self) -> aiohttp.ClientSession:
@@ -116,8 +124,35 @@ class Frigate:
     async def event(self, eid: str) -> dict:
         return await self._json("GET", f"/events/{eid}")
 
-    async def snapshot(self, eid: str) -> Optional[bytes]:
-        return await self._bytes(f"/events/{eid}/snapshot.jpg", params={"bbox": "1", "quality": "85"})
+    async def recording_frame(self, camera: str, ts: float) -> Optional[bytes]:
+        """Voqeaning umumiy rasmi emas, aynan shu vaqtdagi yozuv kadri."""
+        try:
+            async with self._frames:
+                return await self._bytes(f"/{camera}/recordings/{ts}/snapshot.jpg", timeout=5)
+        except (aiohttp.ClientError, asyncio.TimeoutError) as e:
+            log.info("yozuv kadri olinmadi: %s", e)
+            return None
+
+    async def crossing_photo(self, ev, door, ts, *, live=False):
+        """Jonli xabar va /tekshir uchun bir xil vaqt va bir xil linza."""
+        camera = ev.get("camera") or "kamera"
+        center = await self.recording_frame(camera, ts)
+        # Jonli yozuvning oxirgi bo'lagi hali saqlanmagan bo'lishi mumkin.
+        if live:
+            for delay in (3, 5, 8, 10):
+                if center or time.time() - ts >= 30:
+                    break
+                await asyncio.sleep(delay)
+                center = await self.recording_frame(camera, ts)
+        if not center:
+            return None
+        pts, times = event_path(ev)
+        point = pts[times.index(ts)] if ts in times else None
+        before, after = await asyncio.gather(self.recording_frame(camera, ts - 1),
+                                             self.recording_frame(camera, ts + 1))
+        frames = [(data, datetime.fromtimestamp(ts + dt, TZ).strftime("%H:%M:%S"), point if dt == 0 else None)
+                  for dt, data in ((-1, before), (0, center), (1, after)) if data]
+        return await asyncio.to_thread(passage_strip, frames, door)
 
     async def clip(self, eid: str, wait: float = 0) -> Optional[bytes]:
         """Voqea videosi. Yozuv bo'laklari ~10–30 s da yakunlanadi — kerak bo'lsa kutib qayta so'raydi."""
@@ -191,6 +226,7 @@ class PresenceWatcher:
         self.recent = []
         self.last_sent: Dict[tuple, float] = {}
         self._task: Optional[asyncio.Task] = None
+        self._deliveries = set()
         self._fail_logged = 0.0
         self.ok = False
 
@@ -198,8 +234,12 @@ class PresenceWatcher:
         self._task = asyncio.create_task(self._run())
 
     async def stop(self):
+        tasks = list(self._deliveries)
         if self._task:
-            self._task.cancel()
+            tasks.append(self._task)
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
         await self.f.close()
 
     @property
@@ -208,7 +248,7 @@ class PresenceWatcher:
         return d if d and d.get("line") else None
 
     async def _run(self):
-        after = time.time() - 600
+        after = time.time() - EVENT_LOOKBACK
         first = True
         while True:
             try:
@@ -221,7 +261,7 @@ class PresenceWatcher:
                         continue
                     await self._handle(ev, now)
                 first = False
-                after = now - 600                     # davom etayotgan voqealar ham ko'rinsin
+                after = now - EVENT_LOOKBACK
                 for k in [k for k, v in self.seen.items() if now - v["t"] > 3600]:
                     del self.seen[k]
             except asyncio.CancelledError:
@@ -270,7 +310,7 @@ class PresenceWatcher:
                 continue
             if label == "person" and self.duplicate(kind, ts, "frigate"):
                 continue
-            await self._notify(kind, dict(ev, crossing_time=ts, inferred=inferred), name)
+            await self._notify(kind, dict(ev, crossing_time=ts, inferred=inferred), name, door)
         st["done"] = ended
 
     def duplicate(self, kind, ts, source):
@@ -283,18 +323,27 @@ class PresenceWatcher:
         self.recent.append((kind, ts, source))
         return False
 
-    async def _notify(self, kind: str, ev: dict, name: Optional[str]):
+    async def _notify(self, kind: str, ev: dict, name: Optional[str], door):
         if name and kind in ("in", "out"):
             pres = dict(self.store.get("presence", {}))
             pres[name] = {"state": kind, "at": ev.get("crossing_time") or time.time()}
             await self.store.set("presence", pres)
+        # Yozuvni kutish boshqa odamlarning izlarini tekshirishni to'xtatmasin.
+        task = asyncio.create_task(self._deliver(kind, ev, name, door))
+        self._deliveries.add(task)
+        task.add_done_callback(self._deliveries.discard)
+
+    async def _deliver(self, kind, ev, name, door):
         jpg = None
         try:
-            jpg = await self.f.snapshot(ev["id"])
+            jpg = await self.f.crossing_photo(ev, door, ev["crossing_time"], live=True)
         except Exception as e:
             log.info("rasm olinmadi: %s", e)
         log.info("xabar: %s %s (%s)", kind, name or "begona", ev["id"])
-        await self.send(kind, ev, name, jpg)
+        try:
+            await self.send(kind, ev, name, jpg)
+        except Exception:
+            log.exception("xabar yuborilmadi: %s", ev["id"])
 
 
 def caption(kind: str, name: Optional[str], ts: float, label: str = "person") -> str:

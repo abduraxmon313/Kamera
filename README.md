@@ -22,7 +22,7 @@ orqali xuddi V380 Pro ilovasi kabi ulanadi.
 | Faqat ruxsat berilgan Telegram foydalanuvchilar | `ALLOWED_USER_IDS` |
 | Uzilsa avtomatik qayta ulanish | avtomatik |
 | **Kim uyga kirdi/chiqdi**, mashina kirdi/chiqdi — rasm bilan xabar (Frigate) | bot xabarlari |
-| Vaqt oralig'idagi videoni AI bilan tekshirish | `/tekshir 14:08 14:10` |
+| Vaqt oralig'idagi videoni AI bilan tekshirish | `/tekshir 14:08 14:10`, `/tekshir 14:08 14:10 21.12` |
 | Begona odam → «👤 Bu kim?» → ism → keyingi safar taniydi | xabardagi tugma, `/yuz Ism` |
 | Eshikni SD-karta yozuvlaridan o'rganish va tasdiqlash | `/eshik` |
 | Eshikni qo'lda chizish | Mini app → Jonli → Eshik chizig'i |
@@ -102,6 +102,21 @@ ichki tarmoq orqali uzatadi (`/frigate/stream.ts`), bot esa Frigate voqealarini 
 eshik sozlangan bo'lsa kim/nima qachon kirdi-chiqdi deb rasm bilan hisobot beradi, sozlanmagan bo'lsa —
 shu videodan eshikni o'rganib, tasdiqlatadi. Eshikni o'rgatishning eng oson yo'li: kimdir eshikdan
 chiqib-kirgan vaqtni `/tekshir` ga yozish.
+
+**Boshqa kunni tekshirish.** Boshlanish va tugash vaqtlaridan keyin sanani yozing.
+Masalan, `/tekshir 14:08 14:10 21.12.2026` yoki `/tekshir 14:08 14:10 kecha`.
+Sana berilmasa, bot bugungi kunni oladi. Vaqt mintaqasi `TIMEZONE` orqali belgilanadi
+(odatda `Asia/Tashkent`). Oraliq 15 daqiqagacha. Tugash vaqti oraliqqa kirmaydi.
+Soniyalarni ham ko'rsatish mumkin, masalan `/tekshir 14:08:30 14:10:15 21.12`.
+Sana oldinda keladigan eski shakl ham ishlaydi. Bu shakllar `/video` uchun ham amal qiladi.
+
+**O'tish rasmi.** Frigate xabarida va `/tekshir` hisobotida bot izning ostonadan o'tish
+vaqti bo'yicha yozuvdan kadr oladi. Mavjud bo'lsa, bir soniya oldingi va keyingi
+kadrlarni ham yonma-yon ko'rsatadi. Yashil chiziq ostonani, to'q sariq doira izning
+o'tish paytidagi nuqtasini bildiradi. Jonli yozuv saqlanishi uchun bir necha soniya
+kutishga to'g'ri kelishi mumkin. Kerakli kadr topilmasa, bot matn va video tugmasini
+yuboradi. `/tekshir` saqlangan izlarni hozirgi eshik chizig'i bilan tekshiradi va
+dastlabki to'rtta o'tishning rasmini so'raydi. Bu tekshiruv uyda kim borligini o'zgartirmaydi.
 
 **Eshik.** Kirdi/chiqdi eshik chizig'ini kesib o'tishdan aniqlanadi. `/eshik` → «🔍 SD yozuvlardan o'rganish»:
 bot SD-kartadagi so'nggi «Harakat» yozuvlarini yuklab, odamlar qayerdan kirib-chiqishini topadi, rasmda

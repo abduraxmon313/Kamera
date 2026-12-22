@@ -1,17 +1,22 @@
 """Kamerasiz: python -m unittest tests.test_door"""
 
+import asyncio
+import tempfile
 import time
 import unittest
-from unittest.mock import AsyncMock, Mock
+from datetime import date
+from fractions import Fraction
+from unittest.mock import AsyncMock, Mock, patch
 
 import av
+import cv2
 import numpy as np
 
-from app.door_bot import recording_time
+from app.door_bot import DoorBot, parse_range, range_epoch, recording_time
 from app.doorgeo import edge_side, passages
-from app.doorlearn import Tracker, detect_lens
+from app.doorlearn import Track, Tracker, detect_lens, example_strip
 from app.doorlive import LiveDoor
-from app.presence import PresenceWatcher, event_passages
+from app.presence import Frigate, PresenceWatcher, event_passages
 
 
 def point(x, y):
@@ -99,11 +104,105 @@ class Geometry(unittest.TestCase):
         self.assertEqual(recording_time(100, 12, []), 112)
 
 
+class Playback(unittest.TestCase):
+    def test_range(self):
+        today = date(2026, 12, 22)
+        expected = (date(2026, 12, 21), (22, 9, 0), (22, 11, 0))
+        for arg in ("21.12", "21.12.26", "21.12.2026", "2026-12-21", "kecha"):
+            self.assertEqual(parse_range("22:09 22:11 " + arg, today), expected)
+            self.assertEqual(parse_range(arg + " 22:09 22:11", today), expected)
+        self.assertEqual(parse_range("22:09:45 22:10:15", today), (today, (22, 9, 45), (22, 10, 15)))
+        self.assertEqual(parse_range("22:09 22:11 kecha", date(2027, 1, 1))[0], date(2026, 12, 31))
+        for bad in ("22:09 22:11 31.11", "22:09 24:01 21.12", "22:09 22:11 21.12 abc"):
+            with self.assertRaises(ValueError):
+                parse_range(bad, today)
+
+    def test_variable_frame_rate_photos_align_with_track(self):
+        with tempfile.NamedTemporaryFile(suffix=".mp4") as path:
+            with av.open(path.name, "w") as cap:
+                stream = cap.add_stream("mpeg4", rate=25)
+                stream.codec_context.width, stream.codec_context.height = 192, 216
+                for i, pts in enumerate((50, 52, 53, 90, 110)):
+                    frame = av.VideoFrame.from_ndarray(np.full((216, 192, 3), 50 * i, np.uint8), format="bgr24")
+                    frame.pts, frame.time_base = pts, Fraction(1, 25)
+                    cap.mux(stream.encode(frame))
+                cap.mux(stream.encode())
+            tr = Track(clip=path.name)
+            for pts in (52, 53, 110):
+                tr.add((pts - 50) / 25, (.8, .55, .95, .74))
+            strip = cv2.imdecode(np.frombuffer(example_strip(tr, DOOR, 1), np.uint8), cv2.IMREAD_COLOR)
+            np.testing.assert_allclose(strip[300, [100, 580, 1060], 0], [50, 100, 200], atol=8)
+
+
+class RecordingPhoto(unittest.IsolatedAsyncioTestCase):
+    async def test_crossing_frames_use_path_time_and_lower_lens(self):
+        f = Frigate("http://frigate")
+        ts = 12345.25
+        ev = dict(event(APPROACH[::-1], ts + 5), camera="door")
+        ev["data"]["box"] = [.1, .2, .4, .2]
+        images = {}
+        for dt, color in [(-1, 50), (0, 100), (1, 200)]:
+            frame = np.zeros((216, 192, 3), np.uint8)
+            frame[108:, 84:] = color
+            images[f"/door/recordings/{ts + dt}/snapshot.jpg"] = cv2.imencode(".jpg", frame)[1].tobytes()
+        f._bytes = AsyncMock(side_effect=lambda path, **kw: images[path])
+        photo = await f.crossing_photo(ev, DOOR, ts)
+        strip = cv2.imdecode(np.frombuffer(photo, np.uint8), cv2.IMREAD_COLOR)
+        self.assertEqual(strip.shape, (480, 1440, 3))
+        np.testing.assert_allclose(strip[300, [100, 580, 1060], 0], [50, 100, 200], atol=5)
+        self.assertEqual(f._bytes.await_count, 3)
+
+    async def test_live_waits_for_segment_and_missing_neighbors_are_optional(self):
+        f = Frigate("http://frigate")
+        ts = time.time()
+        ev = event(APPROACH[::-1], ts + 5)
+        frame = cv2.imencode(".jpg", np.zeros((216, 192, 3), np.uint8))[1].tobytes()
+        f.recording_frame = AsyncMock(side_effect=[None, frame, None, None])
+        with patch("app.presence.asyncio.sleep", new_callable=AsyncMock) as sleep:
+            photo = await f.crossing_photo(ev, DOOR, ts, live=True)
+            sleep.assert_awaited_once()
+        self.assertEqual(cv2.imdecode(np.frombuffer(photo, np.uint8), 1).shape, (480, 480, 3))
+        self.assertEqual([a.args[1] for a in f.recording_frame.await_args_list[:2]], [ts, ts])
+
+    async def test_missing_recording_does_not_reuse_event_snapshot(self):
+        f = Frigate("http://frigate")
+        f._bytes = AsyncMock(return_value=None)
+        send = AsyncMock()
+        w = PresenceWatcher(f, {"door": DOOR}, send)
+        await w._handle(event(APPROACH, time.time() - 60), time.time())
+        await asyncio.gather(*w._deliveries)
+        send.assert_awaited_once()
+        self.assertIsNone(send.await_args.args[-1])
+        self.assertIn("/kamera/recordings/", f._bytes.await_args.args[0])
+        f._bytes.assert_awaited_once()
+
+    async def test_tekshir_includes_earlier_event_only_at_crossing(self):
+        bot, f = AsyncMock(), AsyncMock()
+        check = DoorBot(bot, {"door": DOOR}, None, Mock(), f)
+        d, a, b = parse_range("22:09 22:11 21.12.2026", date(2026, 12, 22))
+        start, end = range_epoch(d, a), range_epoch(d, b)
+        ev = dict(event(APPROACH, start + 65), start_time=start - 100)
+        f.events.return_value = [ev, event(APPROACH[::-1], end + 5), event(APPROACH, start - 5)]
+        f.crossing_photo.return_value = b"ostona"
+        f.segments.return_value = []
+        check._fetch_range = AsyncMock(return_value=([("clip", start - 3, False)], "Frigate yozuvi"))
+        check._analyze = AsyncMock()
+        await check.check(1, d, a, b)
+        self.assertLess(f.events.await_args.args[0], ev["start_time"])
+        f.crossing_photo.assert_awaited_once_with(ev, DOOR, ev["data"]["path_data"][-1][1])
+        bot.send_photo.assert_awaited_once()
+        self.assertEqual(bot.send_photo.await_args.args[1].data, b"ostona")
+        self.assertIn("22:10:00", bot.send_photo.await_args.kwargs["caption"])
+        self.assertIn("KIRDI", bot.send_photo.await_args.kwargs["caption"])
+        self.assertNotIn("CHIQDI", bot.send_message.return_value.edit_text.await_args.args[0])
+
+
 class Monitor(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.now = time.time()
         self.send = AsyncMock()
         self.w = PresenceWatcher(AsyncMock(), {"door": DOOR}, self.send)
+        self.w.f.crossing_photo.return_value = b"ostona"
         self.local = LiveDoor(None, self.w)
 
     async def test_event_updates(self):
@@ -113,18 +212,34 @@ class Monitor(unittest.IsolatedAsyncioTestCase):
         ev["end_time"] = self.now
         await self.w._handle(ev, self.now)
         await self.w._handle(ev, self.now)
+        await asyncio.gather(*self.w._deliveries)
         self.send.assert_awaited_once()
+        self.assertEqual(self.send.await_args.args[3], b"ostona")
+        self.w.f.snapshot.assert_not_called()
+        self.assertEqual(self.w.f.crossing_photo.call_args.args[2], ev["data"]["path_data"][-1][1])
 
     async def test_return_in_same_event(self):
         pts = [point(x, 140) for x in (420, 499, 450)]
         await self.w._handle(event(pts, self.now), self.now)
+        await asyncio.gather(*self.w._deliveries)
         self.assertEqual([c.args[0] for c in self.send.await_args_list], ["in", "out"])
+        self.assertEqual(len({c.args[2] for c in self.w.f.crossing_photo.await_args_list}), 2)
 
     async def test_no_duplicate_across_sources(self):
         await self.w._handle(event(APPROACH, self.now), self.now)
         self.local.pending = [("in", self.now - 5, True, b"jpg")]
         await self.local.flush(self.now + 10)
+        await asyncio.gather(*self.w._deliveries)
         self.send.assert_awaited_once()
+
+    async def test_local_return_uses_each_crossing_frame(self):
+        tr = Track()
+        for i, x in enumerate((420, 499, 450)):
+            px, py = point(x, 140)
+            tr.add(i, (px - .02, py - .15, px + .02, py))
+        self.local.photos = {0: b"start", 1: b"first", 2: b"second"}
+        self.local.collect(tr, DOOR, ended=True)
+        self.assertEqual([item[-1] for item in self.local.pending], [b"first", b"second"])
 
     async def test_live_without_frigate_event(self):
         raw = av.VideoFrame.from_ndarray(np.zeros((216, 192, 3), np.uint8), format="bgr24")

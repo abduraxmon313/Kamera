@@ -117,7 +117,8 @@ def build_bot(settings, hub, store):
                 "/rasm - hozirgi kadr\n"
                 "/video 30 - hozirdan 30 soniyalik video\n"
                 "/video 14:43 14:45 - shu vaqtdagi yozuv\n"
-                "/tekshir 14:43 14:45 - shu vaqtda kim kirdi/chiqdi (AI)\n"
+                "/tekshir 14:43 14:45 - bugun kim kirdi/chiqdi (AI)\n"
+                "/tekshir 14:43 14:45 21.12 - sanani oxirida yozing yoki kecha deb kiriting\n"
                 "/holat - ulanish holati")
         kb = webapp_kb()
         if kb is None:

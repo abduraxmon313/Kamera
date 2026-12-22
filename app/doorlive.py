@@ -7,7 +7,7 @@ import time
 import av
 import cv2
 
-from .doorgeo import edge_side, signed_dist
+from .doorgeo import edge_side
 from .doorlearn import PersonDetector, Tracker, analysis_frame, detect_lens, lens_crop
 
 log = logging.getLogger("doorlive")
@@ -46,14 +46,14 @@ class LiveDoor:
         self.previous = gray
         people = [d for d in detect_lens(frame, self.detector, door) if d[5] == "person"]
         done = self.tracker.update(ts, people)
+        # Taxminiy chiqish izning birinchi nuqtasiga tegishli. Uning tasdig'i
+        # 10 soniyagacha kechikishi mumkin. Bitta kadrni hamma izlar bo'lishadi.
+        self.photos = {t: data for t, data in self.photos.items() if ts - t <= 12}
+        if people:
+            self.photos[ts] = cv2.imencode(".jpg", lens, [cv2.IMWRITE_JPEG_QUALITY, 85])[1].tobytes()
         for tr in self.tracker.active:
             if tr.pts[-1][0] != ts:
                 continue
-            _, x, y = tr.pts[-1]
-            dist = abs(signed_dist(door["line"], (x, y), door.get("aspect", 1.0)))
-            if dist < self.photos.get(id(tr), (0.25, None))[0]:
-                jpg = cv2.imencode(".jpg", lens, [cv2.IMWRITE_JPEG_QUALITY, 85])[1].tobytes()
-                self.photos[id(tr)] = (dist, jpg)
             self.collect(tr, door, ended=False)
             # Eski nuqtalarni yangi iz bilan sun'iy bog'lamaymiz.
             if len(tr.pts) > 300:
@@ -62,17 +62,16 @@ class LiveDoor:
                 self.reported[id(tr)] = {v for v in self.reported.get(id(tr), set()) if v[1] >= tr.pts[0][0]}
         for tr in done:
             self.collect(tr, door, ended=True)
-            self.photos.pop(id(tr), None)
             self.reported.pop(id(tr), None)
 
     def collect(self, tr, door, ended):
-        _, jpg = self.photos.get(id(tr), (0, None))
-        if len(tr.pts) < 3 or not jpg:
+        if len(tr.pts) < 3:
             return
         seen = self.reported.setdefault(id(tr), set())
         for kind, i, inferred in tr.passages(door, ended):
             key = (kind, tr.pts[i][0])
-            if key not in seen:
+            jpg = self.photos.get(tr.pts[i][0])
+            if key not in seen and jpg:
                 self.pending.append((*key, inferred, jpg))
                 seen.add(key)
 

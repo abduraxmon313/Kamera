@@ -82,6 +82,10 @@ class PresenceBot:
         kb = self._kb(kind, ev["id"], name, label) if ev.get("id") else None
         if not ev.get("id"):
             text = text.replace("Begona odam", "Odam") + "\nKamera tahlili (Frigate tasdig'isiz)."
+        elif jpg:
+            text += "\nYashil chiziq — ostona. To'q sariq doira — o'tish paytidagi iz."
+        else:
+            text += "\nO'tish kadri topilmadi. «🎥 Video» orqali yozuvni tekshiring."
         for uid in self.store.all_admin_ids():
             try:
                 if jpg:
